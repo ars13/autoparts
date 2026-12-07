@@ -8,8 +8,8 @@ import { MODELS, YEARS, CATS, CAT, COND, CITIES, icon } from "./consts.js";
 
 const DEFAULT_SETTINGS = {
   shop_name: "Auto Parts Store", shop_tagline: "Магазин запчастей", logo_url: "",
-  phone: "+7 700 000 00 00", whatsapp: "77000000000", instagram: "",
-  hero_title: "Запчасти <em>Hyundai</em> и <em>Kia</em> 2018+ — оригинал из Кореи",
+  phone: "+7 701 802 6661", whatsapp: "77018026661", instagram: "",
+  hero_title: "Запчасти <em>Hyundai</em> и <em>Kia</em> — оригинал из Кореи",
   hero_text: "Бамперы, фары, капоты, крылья и двери в наличии на 5 складах Казахстана. Новые и б/у оригиналы, подбор по VIN за 15 минут.",
   cities: JSON.stringify([
     { name: "Шымкент", addr: "Склад, опт и розница", main: true }, { name: "Алматы", addr: "Склад и выдача" },
@@ -180,7 +180,7 @@ async function pageHome(app) {
 
   <section class="s"><div class="wrap">
     <div class="sh"><h2>Выберите автомобиль</h2><a href="/catalog" data-link>Весь каталог →</a></div>
-    <div class="brands">${["Hyundai", "Kia"].map(b => `<div class="brand-card"><h3>${b} <span>2018+</span></h3><div class="chips">${MODELS[b].map(m => `<a class="chip" href="/catalog?brand=${b}&model=${encodeURIComponent(m)}" data-link>${m}</a>`).join("")}</div></div>`).join("")}</div>
+    <div class="brands">${["Hyundai", "Kia"].map(b => `<div class="brand-card"><h3>${b}</h3><div class="chips">${MODELS[b].map(m => `<a class="chip" href="/catalog?brand=${b}&model=${encodeURIComponent(m)}" data-link>${m}</a>`).join("")}</div></div>`).join("")}</div>
   </div></section>
 
   <section class="s" style="padding-top:0"><div class="wrap">
