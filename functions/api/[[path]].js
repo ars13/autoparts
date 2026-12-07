@@ -27,6 +27,7 @@ async function init(db) {
   await db.batch(SCHEMA.map(s => db.prepare(s)));
   const b = await db.prepare("SELECT COUNT(*) n FROM brands").first();
   if (!b.n) await seed(db);
+  else await splitModels(db);
   ready = true;
 }
 async function seed(db) {
@@ -44,6 +45,34 @@ async function seed(db) {
   }
   SEED.locations.forEach(([city, kind], i) => st.push(db.prepare("INSERT INTO locations (city, kind, sort) VALUES (?,?,?)").bind(city, kind, i)));
   await db.batch(st);
+}
+
+// Разделение объединённых моделей («K5 / Optima» → K5 и Optima и т.д.). Выполняется один раз, товары переносятся по поколению.
+const SPLITS = [
+  { old: "K5 / Optima", keep: "K5", keepGens: ["DL3"], add: "Optima", addGens: [["JF", "JF", 2015, 2020]] },
+  { old: "K3 / Cerato", keep: "Cerato", keepGens: ["YD", "BD"], add: "K3", addGens: [["YD", null, 2015, 2018], ["BD", null, 2018, null]] },
+  { old: "K7 / K8", keep: "K8", keepGens: ["GL3 (K8)"], add: "K7", addGens: [["YG", "YG (K7)", 2016, 2021]] },
+];
+async function splitModels(db) {
+  const done = await db.prepare("SELECT value FROM settings WHERE key='mig_split_models'").first();
+  if (done) return;
+  for (const s of SPLITS) {
+    const m = await db.prepare("SELECT * FROM models WHERE name=?").bind(s.old).first();
+    if (!m) continue;
+    await db.prepare("UPDATE models SET name=?, slug=? WHERE id=?").bind(s.keep, slugify(s.keep), m.id).run();
+    await db.prepare("UPDATE generations SET name=REPLACE(REPLACE(name,' (K8)',''),' (K7)','') WHERE model_id=?").bind(m.id).run();
+    const nm = await db.prepare("INSERT INTO models (brand_id, name, slug, sort, active) VALUES (?,?,?,?,1) RETURNING id").bind(m.brand_id, s.add, slugify(s.add), m.sort).first();
+    for (const [name, moveFrom, y1, y2] of s.addGens) {
+      const old = moveFrom && await db.prepare("SELECT id FROM generations WHERE model_id=? AND name=?").bind(m.id, moveFrom.replace(/ \(K[78]\)$/, "")).first();
+      if (old) { // поколение и его товары переходят в новую модель
+        await db.prepare("UPDATE generations SET model_id=?, name=?, year_to=COALESCE(?, year_to) WHERE id=?").bind(nm.id, name, y2, old.id).run();
+        await db.prepare("UPDATE parts SET model_id=? WHERE generation_id=?").bind(nm.id, old.id).run();
+      } else await db.prepare("INSERT INTO generations (model_id, name, year_from, year_to) VALUES (?,?,?,?)").bind(nm.id, name, y1, y2).run();
+    }
+  }
+  const kia = await db.prepare("SELECT id FROM brands WHERE slug='kia'").first();
+  if (kia) { const order = ["K5", "Optima", "K3", "Cerato", "K7", "K8", "Sportage", "Sorento", "Seltos", "Carnival", "Mohave"]; await db.batch(order.map((n, i) => db.prepare("UPDATE models SET sort=? WHERE brand_id=? AND name=?").bind(i, kia.id, n))); }
+  await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('mig_split_models','1')").run();
 }
 
 // ---------- утилиты ----------
