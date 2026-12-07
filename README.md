@@ -1,4 +1,4 @@
-# KOREA PARTS — сайт запчастей Hyundai / Kia
+# Auto Parts Store — сайт запчастей Hyundai / Kia
 
 Витрина + каталог + корзина + подбор по VIN + админ-панель. Работает на **Cloudflare Pages** (статика + Functions) с базой **Cloudflare D1**. Без сборки и без npm-зависимостей.
 

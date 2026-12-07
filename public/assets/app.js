@@ -7,7 +7,7 @@ const money = n => (Number(n) || 0).toLocaleString("ru-RU").replace(/,/g, " ") +
 import { MODELS, YEARS, CATS, CAT, COND, CITIES, icon } from "./consts.js";
 
 const DEFAULT_SETTINGS = {
-  shop_name: "KOREA PARTS", shop_tagline: "Запчасти Hyundai · Kia", logo_url: "",
+  shop_name: "Auto Parts Store", shop_tagline: "Магазин запчастей", logo_url: "",
   phone: "+7 700 000 00 00", whatsapp: "77000000000", instagram: "",
   hero_title: "Запчасти <em>Hyundai</em> и <em>Kia</em> 2018+ — оригинал из Кореи",
   hero_text: "Бамперы, фары, капоты, крылья и двери в наличии на 5 складах Казахстана. Новые и б/у оригиналы, подбор по VIN за 15 минут.",
@@ -163,7 +163,7 @@ async function pageHome(app) {
       <h1>${SETTINGS.hero_title}</h1>
       <p class="lead">${esc(SETTINGS.hero_text)}</p>
       <div class="picker">
-        <div class="tabs"><button class="on" data-tab="car">По автомобилю</button><button data-tab="oem">По номеру</button><button data-tab="vin">По VIN</button></div>
+        <div class="tabs"><button class="on" data-tab="car">По марке</button><button data-tab="oem">По номеру</button><button data-tab="vin">По VIN</button></div>
         <form class="row" id="pk-car">
           <select name="brand" id="pk-brand"><option value="">Марка</option><option>Hyundai</option><option>Kia</option></select>
           <select name="model" id="pk-model">${modelOptions("")}</select>
@@ -438,7 +438,7 @@ document.addEventListener("click", e => {
 addEventListener("popstate", route);
 
 function applySettings() {
-  const S = SETTINGS, logo = S.logo_url ? `<img src="${esc(imgUrl(S.logo_url))}" alt="${esc(S.shop_name)}">` : `<span class="mark">${esc(S.shop_name.split(/\s+/).map(w => w[0]).join("").slice(0, 2))}</span><span>${esc(S.shop_name)}<small>${esc(S.shop_tagline)}</small></span>`;
+  const S = SETTINGS, logo = S.logo_url ? `<img src="${esc(imgUrl(S.logo_url))}" alt="${esc(S.shop_name)}">` : `<span class="mark"><img src="/assets/logo-mark-white.png" alt=""></span><span class="nm">${esc(S.shop_name)}<small>${esc(S.shop_tagline)}</small></span>`;
   $("#logo").innerHTML = logo; $("#flogo").innerHTML = logo;
   $("#tb-phone").href = $("#f-phone").href = "tel:" + S.phone.replace(/[^\d+]/g, "");
   $("#tb-phone b").textContent = $("#f-phone").textContent = S.phone;

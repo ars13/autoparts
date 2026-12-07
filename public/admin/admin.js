@@ -20,7 +20,7 @@ async function api(path, opts = {}) {
 // ---------- вход ----------
 function login(msg) {
   root.innerHTML = `<div class="login"><form class="box" id="lf">
-    <div class="logo" style="margin-bottom:16px"><span class="mark">KP</span><span>Админ-панель<small>Запчасти Hyundai · Kia</small></span></div>
+    <div class="logo" style="margin-bottom:16px"><span class="mark"><img src="/assets/logo-mark-white.png" alt=""></span><span class="nm">Auto Parts Store<small>Админ-панель</small></span></div>
     <div class="fld"><label>Пароль</label><input type="password" name="password" required autofocus></div>
     <button class="btn block">Войти</button><p class="note" id="lmsg">${esc(msg || "")}</p></form></div>`;
   $("#lf").onsubmit = async e => {
@@ -34,7 +34,7 @@ function login(msg) {
 const NAV = [["dash", "Обзор"], ["products", "Товары"], ["orders", "Заказы"], ["requests", "Заявки VIN"], ["import", "Импорт / экспорт"], ["settings", "Настройки"]];
 function shell() {
   root.innerHTML = `<div class="mob-top"><button class="hbtn" id="mb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><b>Админ-панель</b></div>
-  <div class="adm"><aside class="side" id="side"><div class="logo"><span class="mark">KP</span><span>Админка<small style="color:#8b98ab">управление сайтом</small></span></div>
+  <div class="adm"><aside class="side" id="side"><div class="logo"><span class="mark" style="background:#222"><img src="/assets/logo-mark-white.png" alt=""></span><span class="nm">Auto Parts<small style="color:#8b98ab">админка</small></span></div>
     ${NAV.map(([k, t]) => `<a data-nav="${k}">${t}<span class="n hide" id="n-${k}"></span></a>`).join("")}
     <span class="sp"></span><a href="/" target="_blank">Открыть сайт ↗</a><a id="logout">Выйти</a></aside>
   <main class="main" id="main"></main></div>`;
@@ -277,7 +277,7 @@ async function settings(m) {
   const F = (k, t, ph = "", type = "input") => `<div class="fld"><label>${t}</label>${type === "ta" ? `<textarea name="${k}" placeholder="${esc(ph)}">${esc(s[k] || "")}</textarea>` : `<input name="${k}" value="${esc(s[k] || "")}" placeholder="${esc(ph)}">`}</div>`;
   m.innerHTML = `<h1>Настройки сайта</h1><form id="sf">
   <div class="panel"><h3 style="margin-top:0">Магазин</h3>
-    <div class="g2">${F("shop_name", "Название магазина", "KOREA PARTS")}${F("shop_tagline", "Подпись под логотипом", "Запчасти Hyundai · Kia")}</div>
+    <div class="g2">${F("shop_name", "Название магазина", "Auto Parts Store")}${F("shop_tagline", "Подпись под логотипом", "Магазин запчастей")}</div>
     <div class="fld"><label>Логотип</label><div style="display:flex;gap:12px;align-items:center"><div id="lg" style="height:48px;min-width:48px;background:var(--bg);border-radius:10px;display:grid;place-items:center;padding:4px">${s.logo_url ? `<img src="${esc(imgUrl(s.logo_url))}" style="height:40px">` : '<small class="note">нет</small>'}</div><label class="btn sm ghost">Загрузить<input type="file" accept="image/*" hidden id="lf"></label><button type="button" class="btn sm ghost" id="lrm">Убрать</button><input type="hidden" name="logo_url" value="${esc(s.logo_url || "")}"></div></div>
     <div class="g3">${F("phone", "Телефон", "+7 700 000 00 00")}${F("whatsapp", "WhatsApp (только цифры)", "77000000000")}${F("instagram", "Instagram", "@shop")}</div></div>
   <div class="panel"><h3 style="margin-top:0">Главная страница</h3>
