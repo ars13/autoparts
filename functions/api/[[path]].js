@@ -1,134 +1,199 @@
-// Cloudflare Pages Function — весь API сайта.
-// Привязки (Settings → Bindings): D1 база с именем переменной DB.
-// Переменные окружения: ADMIN_PASSWORD (обязательно), TG_TOKEN и TG_CHAT (необязательно, уведомления в Telegram).
+// AUTO PARTS STORE — API (Cloudflare Pages Functions + D1)
+// Привязки: D1 → переменная DB. Секрет ADMIN_PASSWORD — пароль владельца (логин «owner»).
+// Необязательно: TG_TOKEN и TG_CHAT — уведомления о заказах и заявках в Telegram.
+
+import { SEED } from "../../lib/seed.js";
 
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, oem TEXT DEFAULT '', oem_norm TEXT DEFAULT '', search TEXT DEFAULT '', brand TEXT DEFAULT '', model TEXT DEFAULT '', year_from INTEGER, year_to INTEGER, category TEXT DEFAULT 'other', side TEXT DEFAULT '', condition TEXT DEFAULT 'new_orig', price INTEGER DEFAULT 0, old_price INTEGER DEFAULT 0, stock TEXT DEFAULT '{}', stock_total INTEGER DEFAULT 0, description TEXT DEFAULT '', images TEXT DEFAULT '[]', status TEXT DEFAULT 'active', views INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')))`,
-  `CREATE INDEX IF NOT EXISTS ix_p_bm ON products(brand, model)`,
-  `CREATE INDEX IF NOT EXISTS ix_p_cat ON products(category)`,
-  `CREATE INDEX IF NOT EXISTS ix_p_oem ON products(oem_norm)`,
+  `CREATE TABLE IF NOT EXISTS brands (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT UNIQUE, sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1)`,
+  `CREATE TABLE IF NOT EXISTS models (id INTEGER PRIMARY KEY AUTOINCREMENT, brand_id INTEGER NOT NULL, name TEXT NOT NULL, slug TEXT, sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1)`,
+  `CREATE TABLE IF NOT EXISTS generations (id INTEGER PRIMARY KEY AUTOINCREMENT, model_id INTEGER NOT NULL, name TEXT NOT NULL, year_from INTEGER, year_to INTEGER, body TEXT DEFAULT '', sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1)`,
+  `CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER, name TEXT NOT NULL, slug TEXT UNIQUE, icon TEXT DEFAULT '', sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1)`,
+  `CREATE TABLE IF NOT EXISTS locations (id INTEGER PRIMARY KEY AUTOINCREMENT, city TEXT NOT NULL, kind TEXT DEFAULT 'partner', name TEXT DEFAULT '', address TEXT DEFAULT '', phone TEXT DEFAULT '', hours TEXT DEFAULT '', note TEXT DEFAULT '', sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1)`,
+  `CREATE TABLE IF NOT EXISTS parts (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, oem TEXT DEFAULT '', oem_norm TEXT DEFAULT '', search TEXT DEFAULT '', brand_id INTEGER, model_id INTEGER, generation_id INTEGER, year_from INTEGER, year_to INTEGER, category_id INTEGER, condition TEXT DEFAULT 'new', price INTEGER DEFAULT 0, availability TEXT DEFAULT 'on_request', stock TEXT DEFAULT '{}', qty_total INTEGER DEFAULT 0, compat_verified INTEGER DEFAULT 0, compat_note TEXT DEFAULT '', description TEXT DEFAULT '', images TEXT DEFAULT '[]', status TEXT DEFAULT 'active', views INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')))`,
+  `CREATE INDEX IF NOT EXISTS ix_parts_model ON parts(model_id, generation_id)`,
+  `CREATE INDEX IF NOT EXISTS ix_parts_cat ON parts(category_id)`,
+  `CREATE INDEX IF NOT EXISTS ix_parts_oem ON parts(oem_norm)`,
   `CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, mime TEXT, data BLOB, created_at TEXT DEFAULT (datetime('now')))`,
-  `CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, phone TEXT, city TEXT, vin TEXT, comment TEXT, items TEXT, total INTEGER, status TEXT DEFAULT 'new', note TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
-  `CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, phone TEXT, vin TEXT, brand TEXT, model TEXT, text TEXT, status TEXT DEFAULT 'new', note TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, phone TEXT, city TEXT, country TEXT, comment TEXT, items TEXT, total INTEGER, status TEXT DEFAULT 'new', note TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS leads (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, name TEXT, phone TEXT, vin TEXT, car TEXT, items TEXT, text TEXT, page TEXT, status TEXT DEFAULT 'new', note TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT UNIQUE, name TEXT, role TEXT, salt TEXT, hash TEXT, active INTEGER DEFAULT 1, created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`,
+  `CREATE TABLE IF NOT EXISTS hits (ip TEXT, ts INTEGER)`,
 ];
 let ready = false;
-async function init(db) { if (ready) return; await db.batch(SCHEMA.map(s => db.prepare(s))); ready = true; }
+async function init(db) {
+  if (ready) return;
+  await db.batch(SCHEMA.map(s => db.prepare(s)));
+  const b = await db.prepare("SELECT COUNT(*) n FROM brands").first();
+  if (!b.n) await seed(db);
+  ready = true;
+}
+async function seed(db) {
+  const st = [];
+  for (const [bi, br] of SEED.brands.entries()) {
+    const r = await db.prepare("INSERT INTO brands (name, slug, sort) VALUES (?,?,?) RETURNING id").bind(br.name, slugify(br.name), bi).first();
+    for (const [mi, m] of br.models.entries()) {
+      const mr = await db.prepare("INSERT INTO models (brand_id, name, slug, sort) VALUES (?,?,?,?) RETURNING id").bind(r.id, m.name, slugify(m.name), mi).first();
+      m.gens.forEach(([name, y1, y2, body], gi) => st.push(db.prepare("INSERT INTO generations (model_id, name, year_from, year_to, body, sort) VALUES (?,?,?,?,?,?)").bind(mr.id, name, y1, y2 || null, body || "", gi)));
+    }
+  }
+  for (const [gi, g] of SEED.categories.entries()) {
+    const r = await db.prepare("INSERT INTO categories (parent_id, name, slug, icon, sort) VALUES (NULL,?,?,?,?) RETURNING id").bind(g.name, g.slug, g.icon, gi).first();
+    g.items.forEach(([name, slug], i) => st.push(db.prepare("INSERT INTO categories (parent_id, name, slug, sort) VALUES (?,?,?,?)").bind(r.id, name, slug, i)));
+  }
+  SEED.locations.forEach(([city, kind], i) => st.push(db.prepare("INSERT INTO locations (city, kind, sort) VALUES (?,?,?)").bind(city, kind, i)));
+  await db.batch(st);
+}
 
+// ---------- утилиты ----------
 const json = (d, s = 200, h = {}) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json; charset=utf-8", ...h } });
 const err = (m, s = 400) => json({ error: m }, s);
 const normOem = s => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-const CAT_RU = { bumper: "бампер", headlight: "фара", taillight: "фонарь", hood: "капот", fender: "крыло", door: "дверь", mirror: "зеркало", grille: "решетка решётка", glass: "стекло", fog: "противотуманка птф", reinforcement: "усилитель", cooling: "радиатор", interior: "салон", suspension: "подвеска", other: "" };
-const CITIES = ["Шымкент", "Алматы", "Астана", "Караганда", "Павлодар"];
+const clean = (s, n = 500) => String(s ?? "").trim().slice(0, n);
+const money = n => (Number(n) || 0).toLocaleString("ru-RU") + " ₸";
+const TR = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "c", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya" };
+const slugify = s => String(s || "").toLowerCase().split("").map(c => TR[c] ?? c).join("").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+const COND = ["new", "used"];
 
-function rowOut(r) {
+async function refs(db, all) {
+  const a = all ? "" : " WHERE active=1";
+  const [b, m, g, c, l] = await db.batch([
+    db.prepare(`SELECT * FROM brands${a} ORDER BY sort, name`), db.prepare(`SELECT * FROM models${a} ORDER BY sort, name`),
+    db.prepare(`SELECT * FROM generations${a} ORDER BY sort, year_from`), db.prepare(`SELECT * FROM categories${a} ORDER BY sort, name`),
+    db.prepare(`SELECT * FROM locations${a} ORDER BY sort, id`),
+  ]);
+  return { brands: b.results, models: m.results, generations: g.results, categories: c.results, locations: l.results };
+}
+
+function partOut(r) {
   if (!r) return r;
   const o = { ...r };
   try { o.stock = JSON.parse(r.stock || "{}"); } catch { o.stock = {}; }
   try { o.images = JSON.parse(r.images || "[]"); } catch { o.images = []; }
+  o.slug = slugify(r.title);
   delete o.oem_norm; delete o.search;
   return o;
 }
-function prodIn(b) {
-  const stock = {}; for (const [k, v] of Object.entries(b.stock || {})) if (+v > 0) stock[k] = +v;
-  const title = String(b.title || "").trim().slice(0, 300);
+async function partIn(db, b) {
+  const stock = {}; for (const [k, v] of Object.entries(b.stock || {})) if (+v > 0) stock[+k] = Math.floor(+v);
+  const qty = Object.values(stock).reduce((a, c) => a + c, 0);
+  const [br, md, cat] = await Promise.all([
+    b.brand_id ? db.prepare("SELECT name FROM brands WHERE id=?").bind(+b.brand_id).first() : null,
+    b.model_id ? db.prepare("SELECT name FROM models WHERE id=?").bind(+b.model_id).first() : null,
+    b.category_id ? db.prepare("SELECT c.name, p.name pn FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.id=?").bind(+b.category_id).first() : null,
+  ]);
+  const title = clean(b.title, 300);
   return {
-    search: [title, b.oem, normOem(b.oem), b.brand, b.model, CAT_RU[b.category] || ""].join(" ").toLowerCase().replace(/ё/g, "е"),
-    title, oem: String(b.oem || "").trim(), oem_norm: normOem(b.oem),
-    brand: b.brand || "", model: b.model || "", year_from: +b.year_from || null, year_to: +b.year_to || null,
-    category: b.category || "other", side: b.side || "", condition: b.condition || "new_orig",
-    price: Math.round(+b.price || 0), old_price: Math.round(+b.old_price || 0),
-    stock: JSON.stringify(stock), stock_total: Object.values(stock).reduce((a, c) => a + c, 0),
-    description: String(b.description || ""), images: JSON.stringify(Array.isArray(b.images) ? b.images : []), status: b.status === "hidden" ? "hidden" : "active",
+    title, oem: clean(b.oem, 120), oem_norm: normOem(b.oem),
+    search: [title, b.oem, normOem(b.oem), br?.name, md?.name, cat?.name, cat?.pn].filter(Boolean).join(" ").toLowerCase().replace(/ё/g, "е"),
+    brand_id: +b.brand_id || null, model_id: +b.model_id || null, generation_id: +b.generation_id || null,
+    year_from: +b.year_from || null, year_to: +b.year_to || null, category_id: +b.category_id || null,
+    condition: COND.includes(b.condition) ? b.condition : "new", price: Math.max(0, Math.round(+b.price || 0)),
+    availability: qty > 0 ? "in_stock" : "on_request", stock: JSON.stringify(stock), qty_total: qty,
+    compat_verified: b.compat_verified ? 1 : 0, compat_note: clean(b.compat_note, 1000), description: clean(b.description, 5000),
+    images: JSON.stringify(Array.isArray(b.images) ? b.images.slice(0, 20).map(x => clean(x, 500)) : []), status: b.status === "hidden" ? "hidden" : "active",
   };
 }
-const COLS = ["title", "oem", "oem_norm", "search", "brand", "model", "year_from", "year_to", "category", "side", "condition", "price", "old_price", "stock", "stock_total", "description", "images", "status"];
-const insertStmt = (db, p) => db.prepare(`INSERT INTO products (${COLS.join(",")}) VALUES (${COLS.map(() => "?").join(",")})`).bind(...COLS.map(c => p[c]));
+const PCOLS = ["title", "oem", "oem_norm", "search", "brand_id", "model_id", "generation_id", "year_from", "year_to", "category_id", "condition", "price", "availability", "stock", "qty_total", "compat_verified", "compat_note", "description", "images", "status"];
+const insPart = (db, p) => db.prepare(`INSERT INTO parts (${PCOLS.join(",")}) VALUES (${PCOLS.map(() => "?").join(",")}) RETURNING id`).bind(...PCOLS.map(c => p[c]));
 
-// ---------- поиск товаров ----------
-function where(q, admin) {
+// ---------- поиск ----------
+async function listParts(db, q, admin) {
   const w = [], a = [];
-  if (!admin) w.push("status='active'");
-  else if (q.get("status")) { w.push("status=?"); a.push(q.get("status")); }
+  if (!admin) w.push("p.status='active'");
+  else if (q.get("status")) { w.push("p.status=?"); a.push(q.get("status")); }
   const s = (q.get("q") || "").trim();
-  if (s) {
-    for (const word of s.toLowerCase().replace(/ё/g, "е").split(/\s+/).filter(Boolean).slice(0, 6)) {
-      const n = normOem(word);
-      w.push(n.length >= 4 ? "(search LIKE ? OR oem_norm LIKE ?)" : "search LIKE ?");
-      a.push(`%${word}%`); if (n.length >= 4) a.push(`%${n}%`);
-    }
+  if (s) for (const word of s.toLowerCase().replace(/ё/g, "е").split(/\s+/).filter(Boolean).slice(0, 6)) {
+    const n = normOem(word);
+    if (n.length >= 4) { w.push("(p.search LIKE ? OR p.oem_norm LIKE ?)"); a.push(`%${word}%`, `%${n}%`); }
+    else { w.push("p.search LIKE ?"); a.push(`%${word}%`); }
   }
-  for (const k of ["brand", "model"]) if (q.get(k)) { w.push(`${k}=?`); a.push(q.get(k)); }
-  if (q.get("year")) { w.push("(year_from IS NULL OR year_from<=?) AND (year_to IS NULL OR year_to>=?)"); a.push(+q.get("year"), +q.get("year")); }
-  for (const [k, col] of [["cat", "category"], ["cond", "condition"]]) if (q.get(k)) { const v = q.get(k).split(",").slice(0, 20); w.push(`${col} IN (${v.map(() => "?").join(",")})`); a.push(...v); }
-  if (q.get("city") && CITIES.includes(q.get("city"))) { w.push(`CAST(json_extract(stock, '$."${q.get("city")}"') AS INTEGER) > 0`); }
-  if (q.get("instock")) w.push("stock_total>0");
-  if (q.get("min")) { w.push("price>=?"); a.push(+q.get("min")); }
-  if (q.get("max")) { w.push("price<=?"); a.push(+q.get("max")); }
-  return { sql: w.length ? "WHERE " + w.join(" AND ") : "", args: a };
-}
-async function listProducts(db, q, admin) {
-  const per = Math.min(+q.get("per") || 24, 200), page = Math.max(+q.get("page") || 1, 1);
-  const { sql, args } = where(q, admin);
-  const order = { cheap: "price ASC", exp: "price DESC", old: "id ASC" }[q.get("sort")] || "id DESC";
+  const num = k => q.get(k) && /^\d+$/.test(q.get(k)) ? +q.get(k) : null;
+  if (q.get("brand")) { w.push("p.brand_id IN (SELECT id FROM brands WHERE slug=? OR id=?)"); a.push(q.get("brand"), num("brand") || -1); }
+  if (q.get("model")) { w.push("p.model_id IN (SELECT id FROM models WHERE slug=? OR id=?)"); a.push(q.get("model"), num("model") || -1); }
+  if (num("gen")) {
+    const g = num("gen");
+    w.push("(p.generation_id=? OR (p.generation_id IS NULL AND (p.year_from IS NULL OR p.year_from<=(SELECT COALESCE(year_to,2100) FROM generations WHERE id=?)) AND (p.year_to IS NULL OR p.year_to>=(SELECT year_from FROM generations WHERE id=?))))");
+    a.push(g, g, g);
+  }
+  if (num("year")) { const y = num("year"); w.push("(p.year_from IS NULL OR p.year_from<=?) AND (p.year_to IS NULL OR p.year_to>=?) AND (p.generation_id IS NULL OR p.generation_id IN (SELECT id FROM generations WHERE year_from<=? AND COALESCE(year_to,2100)>=?))"); a.push(y, y, y, y); }
+  if (q.get("cat")) { w.push("p.category_id IN (SELECT id FROM categories WHERE slug=? OR parent_id=(SELECT id FROM categories WHERE slug=?))"); a.push(q.get("cat"), q.get("cat")); }
+  if (COND.includes(q.get("cond"))) { w.push("p.condition=?"); a.push(q.get("cond")); }
+  if (q.get("avail") === "in_stock") w.push("p.qty_total>0");
+  if (num("loc")) w.push(`CAST(json_extract(p.stock, '$."${num("loc")}"') AS INTEGER) > 0`);
+  if (num("min")) { w.push("p.price>=?"); a.push(num("min")); }
+  if (num("max")) { w.push("p.price<=? AND p.price>0"); a.push(num("max")); }
+  const where = w.length ? "WHERE " + w.join(" AND ") : "";
+  const per = Math.min(+q.get("per") || 24, admin ? 200 : 48), page = Math.max(+q.get("page") || 1, 1);
+  const order = { cheap: "CASE WHEN p.price=0 THEN 1 ELSE 0 END, p.price ASC", exp: "p.price DESC", stock: "p.qty_total DESC, p.id DESC" }[q.get("sort")] || "p.id DESC";
   const [items, cnt, fc, fd] = await db.batch([
-    db.prepare(`SELECT * FROM products ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...args, per, (page - 1) * per),
-    db.prepare(`SELECT COUNT(*) n FROM products ${sql}`).bind(...args),
-    db.prepare(`SELECT category k, COUNT(*) n FROM products ${sql} GROUP BY category`).bind(...args),
-    db.prepare(`SELECT condition k, COUNT(*) n FROM products ${sql} GROUP BY condition`).bind(...args),
+    db.prepare(`SELECT p.* FROM parts p ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...a, per, (page - 1) * per),
+    db.prepare(`SELECT COUNT(*) n FROM parts p ${where}`).bind(...a),
+    db.prepare(`SELECT p.category_id k, COUNT(*) n FROM parts p ${where} GROUP BY p.category_id`).bind(...a),
+    db.prepare(`SELECT p.condition k, COUNT(*) n FROM parts p ${where} GROUP BY p.condition`).bind(...a),
   ]);
-  const toMap = r => Object.fromEntries(r.results.map(x => [x.k, x.n]));
-  return { items: items.results.map(rowOut), total: cnt.results[0].n, page, per, facets: { cat: toMap(fc), cond: toMap(fd) } };
+  const mp = r => Object.fromEntries(r.results.map(x => [x.k, x.n]));
+  return { items: items.results.map(partOut), total: cnt.results[0].n, page, per, facets: { cat: mp(fc), cond: mp(fd) } };
 }
 
-// ---------- авторизация ----------
-async function hmac(key, msg) {
-  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return [...new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(msg)))].map(b => b.toString(16).padStart(2, "0")).join("");
-}
-async function makeToken(env) { const exp = Date.now() + 1000 * 60 * 60 * 24 * 14; return exp + "." + await hmac(env.ADMIN_PASSWORD, "adm." + exp); }
-async function checkToken(env, req) {
-  const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-  const [exp, sig] = t.split(".");
-  if (!exp || !sig || +exp < Date.now()) return false;
-  return sig === await hmac(env.ADMIN_PASSWORD, "adm." + exp);
+// ---------- доступ ----------
+const enc = new TextEncoder();
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function hmac(key, msg) { const k = await crypto.subtle.importKey("raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]); return b64u(await crypto.subtle.sign("HMAC", k, enc.encode(msg))); }
+async function pbkdf2(pass, salt) { const k = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveBits"]); return b64u(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode(salt), iterations: 100000 }, k, 256)); }
+const ROLES = { owner: "Владелец", admin: "Администратор", manager: "Менеджер продаж", content: "Контент-менеджер" };
+const CAN = {
+  parts: ["owner", "admin", "content", "manager"], parts_edit: ["owner", "admin", "content"], stock_edit: ["owner", "admin", "content", "manager"],
+  refs: ["owner", "admin", "content"], leads: ["owner", "admin", "manager"], locations: ["owner", "admin"], settings: ["owner", "admin"], users: ["owner"],
+};
+const utf8b64 = s => b64u(enc.encode(s));
+const fromb64 = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)));
+async function sign(env, u) { const body = utf8b64(JSON.stringify({ ...u, exp: Date.now() + 864e5 * 14 })); return body + "." + await hmac(env.ADMIN_PASSWORD, body); }
+async function auth(env, req, db) {
+  const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""); const [body, sig] = t.split(".");
+  if (!body || !sig || sig !== await hmac(env.ADMIN_PASSWORD, body)) return null;
+  let u; try { u = JSON.parse(fromb64(body)); } catch { return null; }
+  if (!u.exp || u.exp < Date.now()) return null;
+  if (u.role !== "owner") { const r = await db.prepare("SELECT id, login, name, role, active FROM users WHERE id=?").bind(u.id).first(); if (!r || !r.active) return null; return r; }
+  return u;
 }
 
+// ---------- антиспам ----------
+async function spam(db, req, b) {
+  if (b.website) return "Заявка отклонена"; // скрытое поле-ловушка для ботов
+  if (b.t && Date.now() - +b.t < 2500) return "Слишком быстро — попробуйте ещё раз";
+  const ip = req.headers.get("cf-connecting-ip") || "local", now = Date.now();
+  await db.prepare("DELETE FROM hits WHERE ts<?").bind(now - 36e5).run();
+  const n = await db.prepare("SELECT COUNT(*) n FROM hits WHERE ip=? AND ts>?").bind(ip, now - 6e5).first();
+  if (n.n >= 8) return "Слишком много заявок подряд. Попробуйте через несколько минут или напишите в WhatsApp";
+  await db.prepare("INSERT INTO hits (ip, ts) VALUES (?,?)").bind(ip, now).run();
+  return null;
+}
 async function tg(env, text) {
   if (!env.TG_TOKEN || !env.TG_CHAT) return;
   try { await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: env.TG_CHAT, text, disable_web_page_preview: true }) }); } catch { }
 }
-const money = n => (Number(n) || 0).toLocaleString("ru-RU") + " ₸";
-const clean = (s, n = 500) => String(s ?? "").trim().slice(0, n);
+const validPhone = p => String(p || "").replace(/\D/g, "").length >= 10;
 
 // ---------- маршрутизатор ----------
 export async function onRequest({ request, env, params, waitUntil }) {
-  const url = new URL(request.url), M = request.method;
-  const path = "/" + [].concat(params.path || []).join("/");
+  const url = new URL(request.url), M = request.method, path = "/" + [].concat(params.path || []).join("/");
   const db = env.DB;
-  if (!db) return json({ error: "База D1 не подключена (binding DB). Сайт работает в демо-режиме.", demo: true }, 503);
-  await init(db);
-
+  if (!db) return err("База данных не подключена (binding DB)", 503);
   try {
-    // ---- публичное ----
-    if (path === "/meta" && M === "GET") {
-      const s = await db.prepare("SELECT key, value FROM settings").all();
-      return json({ settings: Object.fromEntries(s.results.map(r => [r.key, r.value])) }, 200, { "cache-control": "public, max-age=60" });
-    }
-    if (path === "/products" && M === "GET") {
-      const d = await listProducts(db, url.searchParams, false);
-      if (!d.total && !url.searchParams.toString().replace(/sort=\w+&?/, "")) {
-        const any = await db.prepare("SELECT COUNT(*) n FROM products").first();
-        if (!any.n) return json({ error: "Каталог пуст", demo: true }, 503); // пустая база — витрина покажет демо
-      }
-      return json(d);
-    }
+    await init(db);
     let m;
-    if ((m = path.match(/^\/products\/(\d+)$/)) && M === "GET") {
-      const r = await db.prepare("SELECT * FROM products WHERE id=? AND status='active'").bind(+m[1]).first();
+    if (path === "/meta" && M === "GET") {
+      const [r, s, c] = await Promise.all([refs(db), db.prepare("SELECT key, value FROM settings").all(), db.prepare("SELECT category_id c, model_id m, COUNT(*) n FROM parts WHERE status='active' GROUP BY category_id, model_id").all()]);
+      return json({ ...r, settings: Object.fromEntries(s.results.map(x => [x.key, x.value])), counts: c.results }, 200, { "cache-control": "public, max-age=30" });
+    }
+    if (path === "/parts" && M === "GET") return json(await listParts(db, url.searchParams, false));
+    if ((m = path.match(/^\/parts\/(\d+)$/)) && M === "GET") {
+      const r = await db.prepare("SELECT * FROM parts WHERE id=? AND status='active'").bind(+m[1]).first();
       if (!r) return err("Не найдено", 404);
-      waitUntil(db.prepare("UPDATE products SET views=views+1 WHERE id=?").bind(+m[1]).run());
-      return json(rowOut(r));
+      waitUntil(db.prepare("UPDATE parts SET views=views+1 WHERE id=?").bind(+m[1]).run());
+      return json(partOut(r));
     }
     if ((m = path.match(/^\/img\/([\w-]+)$/)) && M === "GET") {
       const r = await db.prepare("SELECT mime, data FROM images WHERE id=?").bind(m[1]).first();
@@ -136,140 +201,217 @@ export async function onRequest({ request, env, params, waitUntil }) {
       return new Response(new Uint8Array(r.data), { headers: { "content-type": r.mime || "image/webp", "cache-control": "public, max-age=31536000, immutable" } });
     }
     if (path === "/orders" && M === "POST") {
-      const b = await request.json();
-      if (!clean(b.phone) || !Array.isArray(b.items) || !b.items.length) return err("Укажите телефон и товары");
-      const items = b.items.slice(0, 50).map(i => ({ id: +i.id, qty: Math.max(1, +i.qty || 1) }));
-      const rows = (await db.prepare(`SELECT id, title, oem, price FROM products WHERE id IN (${items.map(() => "?").join(",")})`).bind(...items.map(i => i.id)).all()).results;
-      const full = items.map(i => { const p = rows.find(r => r.id === i.id); return p ? { ...p, qty: i.qty } : null; }).filter(Boolean);
+      const b = await request.json(); const sp = await spam(db, request, b); if (sp) return err(sp, 429);
+      if (!validPhone(b.phone)) return err("Укажите номер телефона");
+      if (!Array.isArray(b.items) || !b.items.length) return err("Корзина пуста");
+      const items = b.items.slice(0, 50).map(i => ({ id: +i.id, qty: Math.max(1, Math.min(99, +i.qty || 1)) }));
+      const rows = (await db.prepare(`SELECT id, title, oem, price, condition FROM parts WHERE id IN (${items.map(() => "?").join(",")})`).bind(...items.map(i => i.id)).all()).results;
+      const full = items.map(i => { const p = rows.find(r => r.id === i.id); return p && { id: p.id, title: p.title, oem: p.oem, condition: p.condition, price: p.price, qty: i.qty, url: `${url.origin}/p/${p.id}-${slugify(p.title)}` }; }).filter(Boolean);
+      if (!full.length) return err("Товары не найдены — возможно, их уже продали");
       const total = full.reduce((a, i) => a + i.price * i.qty, 0);
-      const r = await db.prepare("INSERT INTO orders (name, phone, city, vin, comment, items, total) VALUES (?,?,?,?,?,?,?) RETURNING id")
-        .bind(clean(b.name, 100), clean(b.phone, 40), clean(b.city, 60), clean(b.vin, 17).toUpperCase(), clean(b.comment, 1000), JSON.stringify(full), total).first();
-      waitUntil(tg(env, `🛒 Новый заказ №${r.id}\n${full.map(i => `• ${i.title} (${i.oem}) × ${i.qty} — ${money(i.price * i.qty)}`).join("\n")}\nИтого: ${money(total)}\n👤 ${clean(b.name, 100)} ${clean(b.phone, 40)}\n📍 ${clean(b.city, 60)}${b.vin ? "\nVIN: " + clean(b.vin, 17) : ""}${b.comment ? "\n💬 " + clean(b.comment, 1000) : ""}`));
-      return json({ ok: true, id: r.id });
+      const r = await db.prepare("INSERT INTO orders (name, phone, city, country, comment, items, total) VALUES (?,?,?,?,?,?,?) RETURNING id")
+        .bind(clean(b.name, 100), clean(b.phone, 40), clean(b.city, 80), clean(b.country, 60), clean(b.comment, 1000), JSON.stringify(full), total).first();
+      waitUntil(tg(env, `🛒 Заказ №${r.id}\n${full.map(i => `• ${i.title}\n  OEM ${i.oem || "—"} × ${i.qty} — ${i.price ? money(i.price * i.qty) : "цена по запросу"}\n  ${i.url}`).join("\n")}\nИтого: ${money(total)}\n👤 ${clean(b.name, 100)} ${clean(b.phone, 40)}\n📍 ${[b.country, b.city].filter(Boolean).map(x => clean(x, 80)).join(", ")}${b.comment ? "\n💬 " + clean(b.comment, 1000) : ""}`));
+      return json({ ok: true, id: r.id, items: full, total });
     }
-    if (path === "/requests" && M === "POST") {
-      const b = await request.json();
-      if (!clean(b.phone)) return err("Укажите телефон");
-      const r = await db.prepare("INSERT INTO requests (name, phone, vin, brand, model, text) VALUES (?,?,?,?,?,?) RETURNING id")
-        .bind(clean(b.name, 100), clean(b.phone, 40), clean(b.vin, 17).toUpperCase(), clean(b.brand, 30), clean(b.model, 40), clean(b.text, 2000)).first();
-      waitUntil(tg(env, `🔎 Запрос по VIN №${r.id}\nVIN: ${clean(b.vin, 17) || "—"} ${clean(b.brand, 30)} ${clean(b.model, 40)}\nНужно: ${clean(b.text, 2000)}\n👤 ${clean(b.name, 100)} ${clean(b.phone, 40)}`));
+    if (path === "/leads" && M === "POST") {
+      const b = await request.json(); const sp = await spam(db, request, b); if (sp) return err(sp, 429);
+      const kind = ["vin", "oem", "callback", "compat"].includes(b.kind) ? b.kind : "vin";
+      if (!validPhone(b.phone)) return err("Укажите номер телефона");
+      const vin = clean(b.vin, 17).toUpperCase();
+      if ((kind === "vin" || (kind === "compat" && vin)) && !/^[A-HJ-NPR-Z0-9]{17}$/.test(vin)) return err("VIN должен состоять из 17 символов: латинские буквы (без I, O, Q) и цифры");
+      const items = Array.isArray(b.items) ? b.items.slice(0, 50).map(i => ({ oem: clean(i.oem, 60), name: clean(i.name, 200), qty: Math.max(1, Math.min(999, +i.qty || 1)) })).filter(i => i.oem || i.name) : [];
+      if (kind === "oem" && !items.length) return err("Добавьте хотя бы один артикул");
+      if (kind === "vin" && !clean(b.text) && !items.length) return err("Укажите, какая деталь нужна");
+      const r = await db.prepare("INSERT INTO leads (kind, name, phone, vin, car, items, text, page) VALUES (?,?,?,?,?,?,?,?) RETURNING id")
+        .bind(kind, clean(b.name, 100), clean(b.phone, 40), vin, clean(b.car, 120), JSON.stringify(items), clean(b.text, 2000), clean(b.page, 300)).first();
+      const title = { vin: "🔎 Подбор по VIN", oem: "📋 Запрос по артикулам", callback: "📞 Обратный звонок", compat: "✅ Уточнить совместимость" }[kind];
+      waitUntil(tg(env, `${title} №${r.id}\n👤 ${clean(b.name, 100)} ${clean(b.phone, 40)}${vin ? "\nVIN: " + vin : ""}${b.car ? "\n🚗 " + clean(b.car, 120) : ""}${items.length ? "\n" + items.map(i => `• ${i.oem} ${i.name} × ${i.qty}`).join("\n") : ""}${b.text ? "\n💬 " + clean(b.text, 2000) : ""}${b.page ? "\n" + clean(b.page, 300) : ""}`));
       return json({ ok: true, id: r.id });
     }
 
-    // ---- админка ----
     if (path.startsWith("/admin")) {
-      if (!env.ADMIN_PASSWORD) return err("Задайте переменную ADMIN_PASSWORD в настройках Cloudflare Pages", 500);
+      if (!env.ADMIN_PASSWORD) return err("Не задан секрет ADMIN_PASSWORD в Cloudflare", 500);
       if (path === "/admin/login" && M === "POST") {
-        const b = await request.json();
-        await new Promise(r => setTimeout(r, 400));
-        if (b.password !== env.ADMIN_PASSWORD) return err("Неверный пароль", 401);
-        return json({ token: await makeToken(env) });
+        const b = await request.json(); await new Promise(r => setTimeout(r, 300));
+        const login = clean(b.login, 60).toLowerCase();
+        if ((!login || login === "owner") && b.password === env.ADMIN_PASSWORD) { const u = { id: 0, login: "owner", name: "Владелец", role: "owner" }; return json({ token: await sign(env, u), user: u }); }
+        const u = login && await db.prepare("SELECT * FROM users WHERE login=? AND active=1").bind(login).first();
+        if (!u || await pbkdf2(String(b.password || ""), u.salt) !== u.hash) return err("Неверный логин или пароль", 401);
+        const pub = { id: u.id, login: u.login, name: u.name, role: u.role };
+        return json({ token: await sign(env, pub), user: pub });
       }
-      if (!(await checkToken(env, request))) return err("Нужно войти", 401);
-      return await admin(path, M, request, url, db);
+      const user = await auth(env, request, db);
+      if (!user) return err("Нужно войти", 401);
+      return await admin(path, M, request, url, db, user);
     }
     return err("Не найдено", 404);
-  } catch (e) {
-    return err("Ошибка сервера: " + e.message, 500);
-  }
+  } catch (e) { return err("Ошибка сервера: " + e.message, 500); }
 }
 
-async function admin(path, M, request, url, db) {
+async function admin(path, M, request, url, db, user) {
+  const can = k => CAN[k].includes(user.role);
+  const deny = () => err("Недостаточно прав для этого действия", 403);
   let m;
+  if (path === "/admin/me") return json({ user, roles: ROLES, can: Object.fromEntries(Object.keys(CAN).map(k => [k, can(k)])) });
   if (path === "/admin/stats") {
-    const [p, o, r, s, top] = await db.batch([
-      db.prepare("SELECT COUNT(*) n, SUM(status='active') active, SUM(stock_total>0) instock, SUM(price*stock_total) value FROM products"),
-      db.prepare("SELECT COUNT(*) n, SUM(status='new') fresh, SUM(CASE WHEN status='done' THEN total ELSE 0 END) sold FROM orders"),
-      db.prepare("SELECT COUNT(*) n, SUM(status='new') fresh FROM requests"),
-      db.prepare("SELECT brand, COUNT(*) n FROM products GROUP BY brand"),
-      db.prepare("SELECT id, title, views FROM products ORDER BY views DESC LIMIT 5"),
+    const [p, o, l, top] = await db.batch([
+      db.prepare("SELECT COUNT(*) n, SUM(status='active') active, SUM(qty_total>0) instock, SUM(condition='new') nnew, SUM(condition='used') nused FROM parts"),
+      db.prepare("SELECT COUNT(*) n, SUM(status='new') fresh FROM orders"),
+      db.prepare("SELECT COUNT(*) n, SUM(status='new') fresh FROM leads"),
+      db.prepare("SELECT id, title, views FROM parts ORDER BY views DESC LIMIT 6"),
     ]);
-    return json({ products: p.results[0], orders: o.results[0], requests: r.results[0], brands: s.results, top: top.results });
+    return json({ parts: p.results[0], orders: o.results[0], leads: l.results[0], top: top.results });
   }
-  if (path === "/admin/products" && M === "GET") return json(await listProducts(db, url.searchParams, true));
-  if (path === "/admin/products" && M === "POST") {
-    const p = prodIn(await request.json());
-    if (!p.title) return err("Укажите название");
-    const r = await db.prepare(`INSERT INTO products (${COLS.join(",")}) VALUES (${COLS.map(() => "?").join(",")}) RETURNING id`).bind(...COLS.map(c => p[c])).first();
-    return json({ ok: true, id: r.id });
+  if (path === "/admin/refs" && M === "GET") return json(await refs(db, true));
+
+  // товары
+  if (path === "/admin/parts" && M === "GET") { if (!can("parts")) return deny(); return json(await listParts(db, url.searchParams, true)); }
+  if (path === "/admin/parts" && M === "POST") {
+    if (!can("parts_edit")) return deny();
+    const p = await partIn(db, await request.json()); if (!p.title) return err("Укажите название");
+    return json({ ok: true, id: (await insPart(db, p).first()).id });
   }
-  if ((m = path.match(/^\/admin\/products\/(\d+)$/))) {
+  if ((m = path.match(/^\/admin\/parts\/(\d+)$/))) {
     const id = +m[1];
-    if (M === "GET") return json(rowOut(await db.prepare("SELECT * FROM products WHERE id=?").bind(id).first()));
+    if (M === "GET") { if (!can("parts")) return deny(); return json(partOut(await db.prepare("SELECT * FROM parts WHERE id=?").bind(id).first())); }
     if (M === "PUT") {
-      const p = prodIn(await request.json());
-      await db.prepare(`UPDATE products SET ${COLS.map(c => c + "=?").join(",")}, updated_at=datetime('now') WHERE id=?`).bind(...COLS.map(c => p[c]), id).run();
+      const b = await request.json();
+      if (!can("parts_edit")) {
+        if (!can("stock_edit")) return deny();
+        const cur = partOut(await db.prepare("SELECT * FROM parts WHERE id=?").bind(id).first()); // менеджер меняет только цену и наличие
+        const p = await partIn(db, { ...cur, price: b.price, stock: b.stock });
+        await db.prepare("UPDATE parts SET price=?, stock=?, qty_total=?, availability=?, updated_at=datetime('now') WHERE id=?").bind(p.price, p.stock, p.qty_total, p.availability, id).run();
+        return json({ ok: true });
+      }
+      const p = await partIn(db, b); if (!p.title) return err("Укажите название");
+      await db.prepare(`UPDATE parts SET ${PCOLS.map(c => c + "=?").join(",")}, updated_at=datetime('now') WHERE id=?`).bind(...PCOLS.map(c => p[c]), id).run();
       return json({ ok: true });
     }
     if (M === "DELETE") {
-      const r = await db.prepare("SELECT images FROM products WHERE id=?").bind(id).first();
+      if (!can("parts_edit")) return deny();
+      const r = await db.prepare("SELECT images FROM parts WHERE id=?").bind(id).first();
       const imgs = JSON.parse(r?.images || "[]").filter(x => !/^(https?:|\/)/.test(x));
-      await db.batch([db.prepare("DELETE FROM products WHERE id=?").bind(id), ...imgs.map(i => db.prepare("DELETE FROM images WHERE id=?").bind(i))]);
+      await db.batch([db.prepare("DELETE FROM parts WHERE id=?").bind(id), ...imgs.map(i => db.prepare("DELETE FROM images WHERE id=?").bind(i))]);
       return json({ ok: true });
     }
   }
-  if (path === "/admin/products/bulk" && M === "POST") {
-    const { ids = [], action, value } = await request.json();
-    if (!ids.length) return err("Не выбраны товары");
+  if (path === "/admin/parts/bulk" && M === "POST") {
+    if (!can("parts_edit")) return deny();
+    const { ids = [], action, value } = await request.json(); if (!ids.length) return err("Не выбраны товары");
     const ph = ids.map(() => "?").join(",");
-    if (action === "delete") await db.prepare(`DELETE FROM products WHERE id IN (${ph})`).bind(...ids).run();
-    else if (action === "status") await db.prepare(`UPDATE products SET status=? WHERE id IN (${ph})`).bind(value === "hidden" ? "hidden" : "active", ...ids).run();
-    else if (action === "price_pct") await db.prepare(`UPDATE products SET price=CAST(ROUND(price*(1+?/100.0)/100)*100 AS INTEGER) WHERE id IN (${ph})`).bind(+value || 0, ...ids).run();
+    if (action === "delete") await db.prepare(`DELETE FROM parts WHERE id IN (${ph})`).bind(...ids).run();
+    else if (action === "status") await db.prepare(`UPDATE parts SET status=? WHERE id IN (${ph})`).bind(value === "hidden" ? "hidden" : "active", ...ids).run();
+    else if (action === "price_pct") await db.prepare(`UPDATE parts SET price=CAST(ROUND(price*(1+?/100.0)/100)*100 AS INTEGER) WHERE id IN (${ph})`).bind(+value || 0, ...ids).run();
     else return err("Неизвестное действие");
     return json({ ok: true });
   }
   if (path === "/admin/import" && M === "POST") {
+    if (!can("parts_edit")) return deny();
     const { rows = [], mode } = await request.json();
-    if (mode === "replace") await db.prepare("DELETE FROM products").run();
     let added = 0, updated = 0;
-    for (let i = 0; i < rows.length; i += 50) {
-      const chunk = rows.slice(i, i + 50).map(prodIn).filter(p => p.title);
+    for (let i = 0; i < rows.length; i += 40) {
+      const chunk = []; for (const r of rows.slice(i, i + 40)) { const p = await partIn(db, r); if (p.title) chunk.push(p); }
       if (mode === "upsert") {
         const norms = chunk.map(p => p.oem_norm).filter(Boolean);
-        const ex = norms.length ? (await db.prepare(`SELECT id, oem_norm, brand, model, condition FROM products WHERE oem_norm IN (${norms.map(() => "?").join(",")})`).bind(...norms).all()).results : [];
-        const stmts = chunk.map(p => {
-          const hit = p.oem_norm && ex.find(e => e.oem_norm === p.oem_norm && e.condition === p.condition && e.model === p.model);
-          if (hit) { updated++; return db.prepare("UPDATE products SET price=?, old_price=?, stock=?, stock_total=?, title=?, search=?, updated_at=datetime('now') WHERE id=?").bind(p.price, p.old_price, p.stock, p.stock_total, p.title, p.search, hit.id); }
-          added++; return insertStmt(db, p);
-        });
-        if (stmts.length) await db.batch(stmts);
-      } else { if (chunk.length) await db.batch(chunk.map(p => insertStmt(db, p))); added += chunk.length; }
+        const ex = norms.length ? (await db.prepare(`SELECT id, oem_norm, model_id, condition FROM parts WHERE oem_norm IN (${norms.map(() => "?").join(",")})`).bind(...norms).all()).results : [];
+        const st = chunk.map(p => { const hit = p.oem_norm && ex.find(e => e.oem_norm === p.oem_norm && e.condition === p.condition && e.model_id === p.model_id); if (hit) { updated++; return db.prepare("UPDATE parts SET price=?, stock=?, qty_total=?, availability=?, updated_at=datetime('now') WHERE id=?").bind(p.price, p.stock, p.qty_total, p.availability, hit.id); } added++; return insPart(db, p); });
+        if (st.length) await db.batch(st);
+      } else { if (chunk.length) await db.batch(chunk.map(p => insPart(db, p))); added += chunk.length; }
     }
     return json({ ok: true, added, updated });
   }
+  if (path === "/admin/export" && M === "GET") { if (!can("parts")) return deny(); return json((await db.prepare("SELECT * FROM parts ORDER BY id").all()).results.map(partOut)); }
   if (path === "/admin/images" && M === "POST") {
+    if (!can("parts_edit") && !can("settings")) return deny();
     const { data, mime } = await request.json();
+    if (!/^image\/(webp|jpeg|png)$/.test(mime || "")) return err("Поддерживаются только изображения JPG, PNG, WebP");
     const bin = Uint8Array.from(atob(String(data).replace(/^data:[^,]+,/, "")), c => c.charCodeAt(0));
     if (bin.length > 1.5 * 1024 * 1024) return err("Файл слишком большой (макс. 1.5 МБ после сжатия)");
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
-    await db.prepare("INSERT INTO images (id, mime, data) VALUES (?,?,?)").bind(id, mime || "image/webp", bin).run();
+    await db.prepare("INSERT INTO images (id, mime, data) VALUES (?,?,?)").bind(id, mime, bin).run();
     return json({ ok: true, id });
   }
-  if ((m = path.match(/^\/admin\/images\/([\w-]+)$/)) && M === "DELETE") { await db.prepare("DELETE FROM images WHERE id=?").bind(m[1]).run(); return json({ ok: true }); }
 
-  for (const t of ["orders", "requests"]) {
+  // справочники и точки
+  const REF = {
+    brands: { cols: ["name", "slug", "sort", "active"], perm: "refs" },
+    models: { cols: ["brand_id", "name", "slug", "sort", "active"], perm: "refs" },
+    generations: { cols: ["model_id", "name", "year_from", "year_to", "body", "sort", "active"], perm: "refs" },
+    categories: { cols: ["parent_id", "name", "slug", "icon", "sort", "active"], perm: "refs" },
+    locations: { cols: ["city", "kind", "name", "address", "phone", "hours", "note", "sort", "active"], perm: "locations" },
+  };
+  if ((m = path.match(/^\/admin\/ref\/(\w+)(?:\/(\d+))?$/)) && REF[m[1]]) {
+    const t = m[1], R = REF[t]; if (!can(R.perm)) return deny();
+    if (M === "DELETE") {
+      const id = +m[2];
+      const used = { brands: "brand_id", models: "model_id", generations: "generation_id", categories: "category_id" }[t];
+      if (used) { const n = await db.prepare(`SELECT COUNT(*) n FROM parts WHERE ${used}=?`).bind(id).first(); if (n.n) return err(`Нельзя удалить: используется в товарах (${n.n}). Скройте вместо удаления.`); }
+      if (t === "brands" && (await db.prepare("SELECT COUNT(*) n FROM models WHERE brand_id=?").bind(id).first()).n) return err("Сначала удалите модели этой марки");
+      if (t === "models" && (await db.prepare("SELECT COUNT(*) n FROM generations WHERE model_id=?").bind(id).first()).n) return err("Сначала удалите поколения модели");
+      if (t === "categories" && (await db.prepare("SELECT COUNT(*) n FROM categories WHERE parent_id=?").bind(id).first()).n) return err("Сначала удалите подкатегории");
+      await db.prepare(`DELETE FROM ${t} WHERE id=?`).bind(id).run(); return json({ ok: true });
+    }
+    const b = await request.json();
+    if (!clean(b.name || b.city)) return err("Заполните название");
+    if (["brands", "models", "categories"].includes(t)) b.slug = slugify(b.slug || b.name) || "x" + Date.now();
+    if (t === "locations" && !["store", "warehouse", "partner"].includes(b.kind)) b.kind = "partner";
+    const vals = R.cols.map(c => { const v = b[c]; if (["sort", "brand_id", "model_id", "parent_id", "year_from", "year_to"].includes(c)) return v === "" || v == null ? (c === "sort" ? 0 : null) : +v; if (c === "active") return v === false || v === 0 || v === "0" ? 0 : 1; return clean(v, 500); });
+    try {
+      if (M === "POST") { const r = await db.prepare(`INSERT INTO ${t} (${R.cols.join(",")}) VALUES (${R.cols.map(() => "?").join(",")}) RETURNING id`).bind(...vals).first(); return json({ ok: true, id: r.id }); }
+      if (M === "PUT") { await db.prepare(`UPDATE ${t} SET ${R.cols.map(c => c + "=?").join(",")} WHERE id=?`).bind(...vals, +m[2]).run(); return json({ ok: true }); }
+    } catch (e) { if (/UNIQUE/.test(e.message)) return err("Такой адрес (slug) уже существует — измените название"); throw e; }
+  }
+
+  // заказы и заявки
+  for (const t of ["orders", "leads"]) {
     if (path === `/admin/${t}` && M === "GET") {
-      const st = url.searchParams.get("status"), page = Math.max(+url.searchParams.get("page") || 1, 1);
-      const w = st ? "WHERE status=?" : "", a = st ? [st] : [];
-      const [rows, cnt] = await db.batch([db.prepare(`SELECT * FROM ${t} ${w} ORDER BY id DESC LIMIT 50 OFFSET ?`).bind(...a, (page - 1) * 50), db.prepare(`SELECT COUNT(*) n FROM ${t} ${w}`).bind(...a)]);
-      return json({ items: rows.results.map(r => (r.items ? { ...r, items: JSON.parse(r.items) } : r)), total: cnt.results[0].n });
+      if (!can("leads")) return deny();
+      const w = [], a = []; const st = url.searchParams.get("status"), kind = url.searchParams.get("kind");
+      if (st) { w.push("status=?"); a.push(st); } if (kind && t === "leads") { w.push("kind=?"); a.push(kind); }
+      const wh = w.length ? "WHERE " + w.join(" AND ") : "", page = Math.max(+url.searchParams.get("page") || 1, 1);
+      const [rows, cnt] = await db.batch([db.prepare(`SELECT * FROM ${t} ${wh} ORDER BY id DESC LIMIT 50 OFFSET ?`).bind(...a, (page - 1) * 50), db.prepare(`SELECT COUNT(*) n FROM ${t} ${wh}`).bind(...a)]);
+      return json({ items: rows.results.map(r => ({ ...r, items: JSON.parse(r.items || "[]") })), total: cnt.results[0].n });
     }
     if ((m = path.match(new RegExp(`^/admin/${t}/(\\d+)$`)))) {
+      if (!can("leads")) return deny();
       if (M === "PUT") { const b = await request.json(); await db.prepare(`UPDATE ${t} SET status=?, note=? WHERE id=?`).bind(clean(b.status, 20), clean(b.note, 2000), +m[1]).run(); return json({ ok: true }); }
-      if (M === "DELETE") { await db.prepare(`DELETE FROM ${t} WHERE id=?`).bind(+m[1]).run(); return json({ ok: true }); }
+      if (M === "DELETE") { if (!["owner", "admin"].includes(user.role)) return deny(); await db.prepare(`DELETE FROM ${t} WHERE id=?`).bind(+m[1]).run(); return json({ ok: true }); }
     }
   }
+
+  // настройки
   if (path === "/admin/settings") {
-    if (M === "GET") { const s = await db.prepare("SELECT key, value FROM settings").all(); return json(Object.fromEntries(s.results.map(r => [r.key, r.value]))); }
+    if (M === "GET") return json(Object.fromEntries((await db.prepare("SELECT key, value FROM settings").all()).results.map(r => [r.key, r.value])));
     if (M === "PUT") {
+      if (!can("settings")) return deny();
       const b = await request.json();
-      await db.batch(Object.entries(b).slice(0, 50).map(([k, v]) => db.prepare("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(clean(k, 50), String(v ?? "").slice(0, 5000))));
+      await db.batch(Object.entries(b).slice(0, 60).map(([k, v]) => db.prepare("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(clean(k, 50), String(v ?? "").slice(0, 5000))));
       return json({ ok: true });
     }
   }
-  if (path === "/admin/export" && M === "GET") {
-    const r = await db.prepare("SELECT * FROM products ORDER BY id").all();
-    return json(r.results.map(rowOut));
+
+  // сотрудники
+  if ((m = path.match(/^\/admin\/users(?:\/(\d+))?$/))) {
+    if (!can("users")) return deny();
+    if (M === "GET") return json((await db.prepare("SELECT id, login, name, role, active, created_at FROM users ORDER BY id").all()).results);
+    if (M === "DELETE") { await db.prepare("DELETE FROM users WHERE id=?").bind(+m[1]).run(); return json({ ok: true }); }
+    const b = await request.json();
+    const login = clean(b.login, 40).toLowerCase(), role = ["admin", "manager", "content"].includes(b.role) ? b.role : "manager";
+    if (!/^[a-z0-9._-]{3,40}$/.test(login) || login === "owner") return err("Логин: латиница, цифры, точка, дефис — от 3 символов");
+    if (M === "POST") {
+      if (String(b.password || "").length < 8) return err("Пароль — минимум 8 символов");
+      const salt = crypto.randomUUID();
+      try { await db.prepare("INSERT INTO users (login, name, role, salt, hash) VALUES (?,?,?,?,?)").bind(login, clean(b.name, 80), role, salt, await pbkdf2(b.password, salt)).run(); }
+      catch (e) { if (/UNIQUE/.test(e.message)) return err("Такой логин уже есть"); throw e; }
+      return json({ ok: true });
+    }
+    if (M === "PUT") {
+      if (b.password && String(b.password).length < 8) return err("Пароль — минимум 8 символов");
+      await db.prepare("UPDATE users SET login=?, name=?, role=?, active=? WHERE id=?").bind(login, clean(b.name, 80), role, b.active ? 1 : 0, +m[1]).run();
+      if (b.password) { const salt = crypto.randomUUID(); await db.prepare("UPDATE users SET salt=?, hash=? WHERE id=?").bind(salt, await pbkdf2(b.password, salt), +m[1]).run(); }
+      return json({ ok: true });
+    }
   }
   return err("Не найдено", 404);
 }

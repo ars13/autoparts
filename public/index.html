@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Auto Parts Store — запчасти Hyundai и Kia</title>
-<meta name="description" content="Кузовные запчасти Hyundai и Kia: бамперы, фары, капоты, крылья, двери. Новые и б/у оригиналы из Кореи. Склады в Шымкенте, Алматы, Астане, Караганде, Павлодаре. Подбор по VIN.">
-<meta name="theme-color" content="#0b0b0d">
-<meta property="og:image" content="/assets/og.jpg">
-<meta property="og:site_name" content="Auto Parts Store">
+<title>AUTO PARTS STORE — оригинальные запчасти Hyundai и Kia</title>
+<meta name="description" content="Оригинальные запчасти Hyundai и Kia: новые и с автомобилей. Без аналогов. Подбор по VIN, доставка по Казахстану и СНГ.">
+<meta name="theme-color" content="#0a0a0b">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Auto Parts Store — запчасти Hyundai и Kia">
-<meta property="og:description" content="Бамперы, фары, капоты, крылья, двери. Подбор по VIN. Доставка по Казахстану.">
+<meta property="og:site_name" content="AUTO PARTS STORE">
+<meta property="og:title" content="AUTO PARTS STORE — оригинальные запчасти Hyundai и Kia">
+<meta property="og:description" content="Только оригинал: новые детали и оригинал с автомобилей. Подбор по VIN, доставка по Казахстану и СНГ.">
+<meta property="og:image" content="/assets/og.jpg">
 <link rel="icon" href="/assets/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -19,43 +19,41 @@
 <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
-<div class="topbar"><div class="wrap">
-  <span class="hide-m">Склады: <b>Шымкент</b> · Алматы · Астана · Караганда · Павлодар</span>
-  <span class="sp"></span>
-  <a href="/vin" data-link>Подбор по VIN</a>
-  <a href="/contacts" data-link>Контакты</a>
-  <a id="tb-phone" href="tel:"><b></b></a>
-</div></div>
-
 <header class="hd"><div class="wrap">
-  <button class="hbtn menu-btn" id="menu-btn" aria-label="Меню"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-  <a href="/" data-link class="logo" id="logo"></a>
-  <form class="hsearch" id="hsearch">
-    <input name="q" id="hq" placeholder="Название, OEM-номер или модель — напр. «бампер Tucson»" autocomplete="off">
-    <button>Найти</button>
-  </form>
-  <nav class="hnav">
-    <a href="/catalog" data-link class="hbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="lbl">Каталог</span></a>
-    <a href="/cart" data-link class="hbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6.2"/><circle cx="10" cy="20" r="1.3"/><circle cx="18" cy="20" r="1.3"/></svg><span class="lbl">Корзина</span><span class="badge hide" id="cart-n">0</span></a>
+  <a href="/" data-link class="brand"><img src="/assets/logo-mark-white.png" alt=""><b>AUTO PARTS STORE</b></a>
+  <nav class="nav" id="nav">
+    <a href="/catalog" data-link>Каталог</a>
+    <a href="/vin" data-link>Подбор по VIN</a>
+    <a href="/delivery" data-link>Доставка</a>
+    <a href="/contacts" data-link>Контакты</a>
   </nav>
+  <div class="hd-r">
+    <a class="hd-phone" id="hd-phone" href="#"></a>
+    <button class="btn sm line hd-cb" data-callback>Обратный звонок</button>
+    <a href="/cart" data-link class="icon-btn" aria-label="Корзина"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6.2"/><circle cx="10" cy="20" r="1.2"/><circle cx="18" cy="20" r="1.2"/></svg><span class="badge hide" id="cart-n">0</span></a>
+    <button class="icon-btn menu-btn" id="menu-btn" aria-label="Меню"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 8h16M4 16h16"/></svg></button>
+  </div>
 </div></header>
-<nav class="catnav"><div class="wrap" id="catnav"></div></nav>
 
 <main id="app"></main>
 
 <footer class="ft"><div class="wrap">
   <div class="cols">
-    <div><div class="logo" id="flogo"></div><p id="fabout">Новые и б/у оригинальные запчасти Hyundai и Kia из Кореи. Работаем по всему Казахстану, отправляем в Россию.</p></div>
-    <div><h5>Покупателям</h5><a href="/catalog" data-link>Каталог</a><a href="/vin" data-link>Подбор по VIN</a><a href="/cart" data-link>Корзина</a><a href="/contacts" data-link>Доставка и оплата</a></div>
-    <div><h5>Марки</h5><a href="/catalog?brand=Hyundai" data-link>Hyundai</a><a href="/catalog?brand=Kia" data-link>Kia</a></div>
-    <div><h5>Контакты</h5><a id="f-phone" href="tel:"></a><a id="f-wa" href="#" target="_blank" rel="noopener">WhatsApp</a><a id="f-ig" href="#" target="_blank" rel="noopener">Instagram</a><a href="/contacts" data-link>Адреса складов</a></div>
+    <div><a href="/" data-link class="brand"><img src="/assets/logo-mark-white.png" alt="" style="width:34px"><b>AUTO PARTS STORE</b></a>
+      <p style="max-width:340px">Оригинальные запчасти Hyundai и Kia — новые и с автомобилей. Аналоги и копии не продаём.</p></div>
+    <div><h5>Каталог</h5><a href="/catalog?brand=hyundai" data-link>Hyundai</a><a href="/catalog?brand=kia" data-link>Kia</a><a href="/catalog" data-link>Все категории</a></div>
+    <div><h5>Покупателям</h5><a href="/vin" data-link>Подбор по VIN</a><a href="/vin?tab=oem" data-link>Запрос по артикулам</a><a href="/delivery" data-link>Доставка</a><a href="/cart" data-link>Корзина</a></div>
+    <div><h5>Связь</h5><a id="f-phone" href="#"></a><a id="f-wa" href="#" target="_blank" rel="noopener">WhatsApp</a><a href="#" data-callback>Обратный звонок</a><a href="/contacts" data-link>Магазины и партнёры</a></div>
   </div>
-  <div class="bottom"><span id="fcopy"></span><a href="/admin/">Вход для сотрудников</a></div>
+  <div class="bottom"><span>© <span id="year"></span> AUTO PARTS STORE</span><a href="/admin/">Вход для сотрудников</a></div>
 </div></footer>
 
-<a class="fab" id="fab" href="#" target="_blank" rel="noopener" aria-label="WhatsApp"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 14.4c-.3-.1-1.7-.8-2-.9-.3-.1-.5-.1-.7.1-.2.3-.8.9-.9 1.1-.2.2-.3.2-.6.1-.3-.1-1.2-.5-2.3-1.4-.9-.8-1.4-1.7-1.6-2-.2-.3 0-.5.1-.6l.4-.5c.2-.2.2-.3.3-.5.1-.2 0-.4 0-.5l-.9-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.7-.7 2-1.4.2-.7.2-1.2.2-1.4-.1-.1-.3-.2-.6-.3zM12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.6 0-3.1-.4-4.4-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2z"/></svg></a>
+<a class="fab" id="fab" href="#" target="_blank" rel="noopener" aria-label="Написать в WhatsApp"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 14.4c-.3-.1-1.7-.8-2-.9-.3-.1-.5-.1-.7.1-.2.3-.8.9-.9 1.1-.2.2-.3.2-.6.1-.3-.1-1.2-.5-2.3-1.4-.9-.8-1.4-1.7-1.6-2-.2-.3 0-.5.1-.6l.4-.5c.2-.2.2-.3.3-.5.1-.2 0-.4 0-.5l-.9-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.7-.7 2-1.4.2-.7.2-1.2.2-1.4-.1-.1-.3-.2-.6-.3zM12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.6 0-3.1-.4-4.4-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2z"/></svg></a>
 <div class="toast" id="toast"></div>
-<div class="drawer" id="drawer"><div class="pn" id="drawer-pn"></div></div>
+<div class="drawer" id="drawer"><div class="pn">
+  <a href="/catalog" data-link>Каталог</a><a href="/vin" data-link>Подбор по VIN</a><a href="/vin?tab=oem" data-link>Запрос по артикулам</a><a href="/delivery" data-link>Доставка</a><a href="/contacts" data-link>Контакты</a><a href="/cart" data-link>Корзина</a>
+  <a id="dr-phone" href="#"></a><button class="btn light block" style="margin-top:18px" data-callback>Обратный звонок</button>
+</div></div>
 <script src="/assets/app.js" type="module"></script>
 </body>
 </html>

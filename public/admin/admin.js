@@ -1,4 +1,4 @@
-import { MODELS, CATS, CAT, COND, CITIES, icon } from "/assets/consts.js";
+import { COND, LOC_KIND, icon, ICON_KEYS } from "/assets/consts.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -6,113 +6,117 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const money = n => (Number(n) || 0).toLocaleString("ru-RU") + " ₸";
 const imgUrl = s => !s ? "" : /^(https?:|\/|data:)/.test(s) ? s : "/api/img/" + s;
 const root = $("#root");
-let TOKEN = localStorage.getItem("khp_adm") || "";
+let TOKEN = localStorage.getItem("aps_adm") || "", ME = null, CAN = {}, R = null;
 
-function toast(t, bad) { const el = $("#toast"); el.textContent = t; el.style.background = bad ? "var(--red)" : ""; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2600); }
+function toast(t, bad) { const el = $("#toast"); el.textContent = t; el.style.background = bad ? "var(--err)" : ""; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2800); }
 async function api(path, opts = {}) {
-  const r = await fetch("/api/admin" + path, { ...opts, headers: { "content-type": "application/json", authorization: "Bearer " + TOKEN, ...(opts.headers || {}) }, body: opts.body && typeof opts.body !== "string" ? JSON.stringify(opts.body) : opts.body });
+  const r = await fetch("/api/admin" + path, { ...opts, headers: { "content-type": "application/json", authorization: "Bearer " + TOKEN }, body: opts.body && typeof opts.body !== "string" ? JSON.stringify(opts.body) : opts.body });
   let d = null; try { d = await r.json(); } catch { }
-  if (r.status === 401 && path !== "/login") { TOKEN = ""; localStorage.removeItem("khp_adm"); login(); throw new Error("auth"); }
-  if (!r.ok) { const m = d?.error || (r.status === 404 ? "API недоступен — сайт открыт без Cloudflare Functions" : "Ошибка " + r.status); toast(m, true); throw new Error(m); }
+  if (r.status === 401 && path !== "/login") { TOKEN = ""; localStorage.removeItem("aps_adm"); login("Сессия истекла — войдите снова"); throw new Error("auth"); }
+  if (!r.ok) { const m = d?.error || "Ошибка " + r.status; toast(m, true); throw new Error(m); }
   return d;
 }
+const refs = async (force) => (R && !force) ? R : (R = await api("/refs"));
+const own = () => R.locations.filter(l => l.kind !== "partner");
+const B = id => R.brands.find(x => x.id == id), Mo = id => R.models.find(x => x.id == id), G = id => R.generations.find(x => x.id == id), C = id => R.categories.find(x => x.id == id);
+const groups = () => R.categories.filter(c => !c.parent_id), subs = g => R.categories.filter(c => c.parent_id == g);
+const catOptions = (sel) => groups().map(g => `<optgroup label="${esc(g.name)}">${subs(g.id).map(s => `<option value="${s.id}" ${s.id == sel ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</optgroup>`).join("");
 
 // ---------- вход ----------
 function login(msg) {
   root.innerHTML = `<div class="login"><form class="box" id="lf">
-    <div class="logo" style="margin-bottom:16px"><span class="mark"><img src="/assets/logo-mark-white.png" alt=""></span><span class="nm">Auto Parts Store<small>Админ-панель</small></span></div>
-    <div class="fld"><label>Пароль</label><input type="password" name="password" required autofocus></div>
+    <div class="brand" style="margin-bottom:20px;color:var(--ink)"><img src="/assets/logo-mark-dark.png" style="width:36px"><b>AUTO PARTS STORE</b></div>
+    <div class="fld"><label>Логин</label><input name="login" autocomplete="username" placeholder="owner — для владельца"></div>
+    <div class="fld"><label>Пароль</label><input type="password" name="password" required autocomplete="current-password"></div>
     <button class="btn block">Войти</button><p class="note" id="lmsg">${esc(msg || "")}</p></form></div>`;
   $("#lf").onsubmit = async e => {
     e.preventDefault();
-    try { const d = await api("/login", { method: "POST", body: { password: e.target.password.value } }); TOKEN = d.token; localStorage.setItem("khp_adm", TOKEN); shell(); }
+    try { const d = await api("/login", { method: "POST", body: { login: e.target.login.value, password: e.target.password.value } }); TOKEN = d.token; localStorage.setItem("aps_adm", TOKEN); start(); }
     catch (er) { $("#lmsg").textContent = er.message; }
   };
 }
+async function start() {
+  try { const d = await api("/me"); ME = d.user; CAN = d.can; ME.roleName = d.roles[ME.role]; await refs(true); shell(); }
+  catch (e) { if (e.message !== "auth") login(e.message); }
+}
 
 // ---------- каркас ----------
-const NAV = [["dash", "Обзор"], ["products", "Товары"], ["orders", "Заказы"], ["requests", "Заявки VIN"], ["import", "Импорт / экспорт"], ["settings", "Настройки"]];
+const NAV = [["dash", "Обзор", "parts"], ["parts", "Товары", "parts"], ["orders", "Заказы", "leads"], ["leads", "Заявки", "leads"], ["cars", "Марки и модели", "refs"], ["cats", "Категории", "refs"], ["locs", "Магазины и партнёры", "locations"], ["import", "Импорт / экспорт", "parts_edit"], ["users", "Сотрудники", "users"], ["settings", "Настройки сайта", "settings"]];
 function shell() {
-  root.innerHTML = `<div class="mob-top"><button class="hbtn" id="mb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><b>Админ-панель</b></div>
-  <div class="adm"><aside class="side" id="side"><div class="logo"><span class="mark" style="background:#222"><img src="/assets/logo-mark-white.png" alt=""></span><span class="nm">Auto Parts<small style="color:#8b98ab">админка</small></span></div>
-    ${NAV.map(([k, t]) => `<a data-nav="${k}">${t}<span class="n hide" id="n-${k}"></span></a>`).join("")}
-    <span class="sp"></span><a href="/" target="_blank">Открыть сайт ↗</a><a id="logout">Выйти</a></aside>
+  root.innerHTML = `<div class="mob-top"><button class="icon-btn" id="mb" style="border-color:#333"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 8h16M4 16h16"/></svg></button><b>Админ-панель</b></div>
+  <div class="adm"><aside class="side" id="side"><div class="brand"><img src="/assets/logo-mark-white.png" style="width:30px"><b style="font-size:13px">AUTO PARTS STORE</b></div>
+    ${NAV.filter(n => CAN[n[2]]).map(([k, t]) => `<a data-nav="${k}">${t}<span class="n hide" id="n-${k}"></span></a>`).join("")}
+    <span class="sp"></span><a href="/" target="_blank">Открыть сайт ↗</a><a id="logout">Выйти</a>
+    <div class="me"><b>${esc(ME.name || ME.login)}</b>${esc(ME.roleName)}</div></aside>
   <main class="main" id="main"></main></div>`;
   $$("[data-nav]").forEach(a => a.onclick = () => { location.hash = a.dataset.nav; });
-  $("#logout").onclick = () => { localStorage.removeItem("khp_adm"); TOKEN = ""; login(); };
+  $("#logout").onclick = () => { localStorage.removeItem("aps_adm"); TOKEN = ""; login(); };
   $("#mb").onclick = () => $("#side").classList.toggle("on");
   onhashchange = nav; nav(); counters();
 }
 async function counters() {
-  try { const s = await api("/stats"); [["orders", s.orders.fresh], ["requests", s.requests.fresh]].forEach(([k, n]) => { const el = $("#n-" + k); if (el) { el.textContent = n; el.classList.toggle("hide", !n); } }); } catch { }
+  if (!CAN.leads) return;
+  try { const s = await api("/stats"); [["orders", s.orders.fresh], ["leads", s.leads.fresh]].forEach(([k, n]) => { const el = $("#n-" + k); if (el) { el.textContent = n; el.classList.toggle("hide", !n); } }); } catch { }
 }
 function nav() {
-  const k = location.hash.slice(1) || "dash";
+  const first = NAV.find(n => CAN[n[2]])?.[0] || "dash";
+  let k = location.hash.slice(1) || first; if (!NAV.find(n => n[0] === k && CAN[n[2]])) k = first;
   $$("[data-nav]").forEach(a => a.classList.toggle("on", a.dataset.nav === k));
   $("#side").classList.remove("on");
-  const main = $("#main");
-  ({ dash, products, orders: o => leads(o, "orders"), requests: o => leads(o, "requests"), import: imp, settings }[k] || dash)(main);
+  ({ dash, parts, orders: m => leads(m, "orders"), leads: m => leads(m, "leads"), cars, cats, locs, import: imp, users, settings }[k])($("#main"));
 }
 
 // ---------- обзор ----------
 async function dash(m) {
-  m.innerHTML = `<h1>Обзор</h1><div class="kpis" id="k"></div><div class="g2"><div class="panel"><h3 style="margin-top:0">Популярные товары</h3><div id="top"></div></div><div class="panel"><h3 style="margin-top:0">Последние заказы</h3><div id="lo"></div></div></div>`;
-  const [s, o] = await Promise.all([api("/stats"), api("/orders")]);
-  $("#k").innerHTML = [["Товаров на сайте", s.products.active || 0], ["В наличии", s.products.instock || 0], ["Новых заказов", s.orders.fresh || 0], ["Новых заявок VIN", s.requests.fresh || 0], ["Всего заказов", s.orders.n], ["Продано (выполнено)", money(s.orders.sold)], ["Склад в ценах сайта", money(s.products.value)], ["Hyundai / Kia", s.brands.map(b => b.n).join(" / ") || "0"]].map(([t, v]) => `<div class="kpi"><small>${t}</small><b>${v}</b></div>`).join("");
-  $("#top").innerHTML = s.top.length ? s.top.map(p => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span class="lnk" data-edit="${p.id}">${esc(p.title)}</span><b>${p.views} 👁</b></div>`).join("") : '<p class="note">Пока нет данных</p>';
-  $("#lo").innerHTML = o.items.slice(0, 6).map(x => `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)"><span>№${x.id} · ${esc(x.name)} · ${esc(x.phone)}</span><b>${money(x.total)}</b></div>`).join("") || '<p class="note">Заказов пока нет</p>';
-  $$("[data-edit]", m).forEach(b => b.onclick = () => editProduct(+b.dataset.edit));
-  if (!s.products.n) m.insertAdjacentHTML("afterbegin", `<div class="panel" style="background:var(--accent-soft)"><b>Каталог пуст.</b> Пока товаров нет, сайт показывает демо-товары. Добавьте товары вручную, импортируйте CSV или <span class="lnk" id="seed">загрузите демо-товары в базу</span>.</div>`);
-  $("#seed")?.addEventListener("click", seedDemo);
-}
-async function seedDemo() {
-  if (!confirm("Загрузить 84 демо-товара в базу? Потом их можно удалить.")) return;
-  const rows = await (await fetch("/assets/demo.json")).json();
-  const r = await api("/import", { method: "POST", body: { rows, mode: "add" } });
-  toast(`Добавлено: ${r.added}`); nav();
+  m.innerHTML = `<h1>Обзор</h1><div class="kpis" id="k"></div><div class="g2"><div class="pnl"><h3>Популярные товары</h3><div id="top"></div></div><div class="pnl"><h3>Новые заявки</h3><div id="ll"></div></div></div>`;
+  const s = await api("/stats");
+  $("#k").innerHTML = [["Товаров на сайте", s.parts.active || 0], ["В наличии", s.parts.instock || 0], ["Новый оригинал / б/у", `${s.parts.nnew || 0} / ${s.parts.nused || 0}`], ["Новых заказов", s.orders.fresh || 0], ["Новых заявок", s.leads.fresh || 0], ["Всего заказов", s.orders.n], ["Всего заявок", s.leads.n], ["Всего позиций", s.parts.n]].map(([t, v]) => `<div class="kpi"><small>${t}</small><b>${v}</b></div>`).join("");
+  $("#top").innerHTML = s.top.filter(x => x.views).map(p => `<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)"><span class="lnk" data-edit="${p.id}">${esc(p.title)}</span><b>${p.views}</b></div>`).join("") || '<p class="note">Пока нет просмотров</p>';
+  $$("[data-edit]", m).forEach(b => b.onclick = () => editPart(+b.dataset.edit));
+  if (CAN.leads) { const l = await api("/leads?status=new"); $("#ll").innerHTML = l.items.slice(0, 6).map(x => `<div style="padding:7px 0;border-bottom:1px solid var(--line)"><b>${LK[x.kind]}</b> · ${esc(x.phone)} · <span class="note">${esc(x.created_at?.slice(0, 16))}</span></div>`).join("") || '<p class="note">Новых заявок нет</p>'; }
+  if (!s.parts.n && CAN.parts_edit) m.insertAdjacentHTML("afterbegin", `<div class="pnl" style="background:var(--ink);color:#fff"><b>Каталог пуст.</b> Добавьте первые товары: <span class="lnk" style="color:#fff;text-decoration:underline" id="go-add">вручную</span> или <a href="#import" style="text-decoration:underline">загрузите таблицу Excel/CSV</a>. Пока товаров нет, покупатели видят формы запроса по VIN и артикулам.</div>`);
+  $("#go-add")?.addEventListener("click", () => editPart(null));
 }
 
 // ---------- товары ----------
 let PF = { page: 1 }, SEL = new Set();
-async function products(m) {
-  m.innerHTML = `<h1>Товары <span class="sp"></span><button class="btn sm" id="add">+ Добавить товар</button></h1>
-  <div class="panel"><div class="bar">
+async function parts(m) {
+  m.innerHTML = `<h1>Товары <span class="sp"></span>${CAN.parts_edit ? '<button class="btn sm" id="add">+ Добавить товар</button>' : ""}</h1>
+  <div class="pnl"><div class="bar">
     <input type="search" id="q" placeholder="Поиск по названию или OEM" value="${esc(PF.q || "")}">
-    <select id="fb"><option value="">Все марки</option><option>Hyundai</option><option>Kia</option></select>
-    <select id="fm"><option value="">Все модели</option></select>
-    <select id="fc"><option value="">Все категории</option>${CATS.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select>
+    <select id="fb"><option value="">Все марки</option>${R.brands.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join("")}</select>
+    <select id="fm"></select>
+    <select id="fc"><option value="">Все категории</option>${groups().map(g => `<option value="${g.slug}">${esc(g.name)}</option>${subs(g.id).map(s => `<option value="${s.slug}">— ${esc(s.name)}</option>`).join("")}`).join("")}</select>
+    <select id="fq"><option value="">Любое качество</option><option value="new">Новый оригинал</option><option value="used">Оригинал б/у</option></select>
     <select id="fs"><option value="">Любой статус</option><option value="active">На сайте</option><option value="hidden">Скрыт</option></select>
   </div>
-  <div class="bar hide" id="bulk"><b id="bn"></b>
-    <button class="btn sm ghost" data-b="show">Показать</button><button class="btn sm ghost" data-b="hide">Скрыть</button>
-    <button class="btn sm ghost" data-b="pct">Изменить цену на %</button><button class="btn sm ghost" data-b="del" style="color:var(--red)">Удалить</button></div>
-  <div class="tw"><table class="t"><thead><tr><th><input type="checkbox" id="all"></th><th></th><th>Название</th><th class="hm">OEM</th><th class="hm">Состояние</th><th>Цена</th><th class="hm">Остаток</th><th>Статус</th></tr></thead><tbody id="tb"></tbody></table></div>
+  ${CAN.parts_edit ? `<div class="bar hide" id="bulk"><b id="bn"></b><button class="btn sm line-d" data-b="show">Показать</button><button class="btn sm line-d" data-b="hide">Скрыть</button><button class="btn sm line-d" data-b="pct">Цена ±%</button><button class="btn sm line-d" data-b="del" style="color:var(--err)">Удалить</button></div>` : ""}
+  <div class="tw"><table class="t"><thead><tr><th><input type="checkbox" id="all" style="width:auto"></th><th></th><th>Название</th><th class="hm">OEM</th><th class="hm">Качество</th><th>Цена</th><th class="hm">Наличие</th><th>Статус</th></tr></thead><tbody id="tb"></tbody></table></div>
   <div class="pager" id="pg"></div></div>`;
-  const fm = () => $("#fm").innerHTML = '<option value="">Все модели</option>' + (PF.brand ? MODELS[PF.brand] : [...MODELS.Hyundai, ...MODELS.Kia]).map(x => `<option ${x === PF.model ? "selected" : ""}>${x}</option>`).join("");
-  $("#fb").value = PF.brand || ""; fm(); $("#fc").value = PF.cat || ""; $("#fs").value = PF.status || "";
+  const fm = () => $("#fm").innerHTML = '<option value="">Все модели</option>' + R.models.filter(x => !PF.brand || x.brand_id == PF.brand).map(x => `<option value="${x.id}" ${x.id == PF.model ? "selected" : ""}>${esc(B(x.brand_id)?.name)} ${esc(x.name)}</option>`).join("");
+  $("#fb").value = PF.brand || ""; fm(); $("#fc").value = PF.cat || ""; $("#fq").value = PF.cond || ""; $("#fs").value = PF.status || "";
   const upd = (k, v) => { PF[k] = v; PF.page = 1; if (k === "brand") { PF.model = ""; fm(); } load(); };
   let t; $("#q").oninput = e => { clearTimeout(t); t = setTimeout(() => upd("q", e.target.value.trim()), 300); };
   $("#fb").onchange = e => upd("brand", e.target.value); $("#fm").onchange = e => upd("model", e.target.value);
-  $("#fc").onchange = e => upd("cat", e.target.value); $("#fs").onchange = e => upd("status", e.target.value);
-  $("#add").onclick = () => editProduct(null);
+  $("#fc").onchange = e => upd("cat", e.target.value); $("#fq").onchange = e => upd("cond", e.target.value); $("#fs").onchange = e => upd("status", e.target.value);
+  $("#add")?.addEventListener("click", () => editPart(null, load));
   $("#all").onchange = e => { $$("[data-sel]").forEach(c => { c.checked = e.target.checked; e.target.checked ? SEL.add(+c.dataset.sel) : SEL.delete(+c.dataset.sel); }); bulkBar(); };
   $$("[data-b]").forEach(b => b.onclick = async () => {
     const ids = [...SEL], a = b.dataset.b; let body;
     if (a === "del") { if (!confirm(`Удалить ${ids.length} товаров? Это нельзя отменить.`)) return; body = { ids, action: "delete" }; }
     else if (a === "pct") { const v = prompt("На сколько процентов изменить цену? Например 10 или -5"); if (!v) return; body = { ids, action: "price_pct", value: +v.replace(",", ".") }; }
     else body = { ids, action: "status", value: a === "hide" ? "hidden" : "active" };
-    await api("/products/bulk", { method: "POST", body }); SEL.clear(); toast("Готово"); load();
+    await api("/parts/bulk", { method: "POST", body }); SEL.clear(); toast("Готово"); load();
   });
-  const bulkBar = () => { $("#bulk").classList.toggle("hide", !SEL.size); $("#bn").textContent = "Выбрано: " + SEL.size; };
+  const bulkBar = () => { const b = $("#bulk"); if (!b) return; b.classList.toggle("hide", !SEL.size); $("#bn").textContent = "Выбрано: " + SEL.size; };
   async function load() {
-    const qs = new URLSearchParams(Object.entries({ ...PF, per: 50 }).filter(([, v]) => v));
-    const d = await api("/products?" + qs);
-    $("#tb").innerHTML = d.items.map(p => `<tr><td><input type="checkbox" data-sel="${p.id}" ${SEL.has(p.id) ? "checked" : ""}></td>
-      <td>${p.images[0] ? `<img class="thumb" src="${esc(imgUrl(p.images[0]))}">` : `<span class="thumb">${icon(p.category, "")}</span>`}</td>
-      <td><span class="lnk" data-edit="${p.id}">${esc(p.title)}</span><div class="note" style="margin:2px 0 0">${esc(p.brand)} ${esc(p.model)} · ${esc(CAT[p.category] || "")}</div></td>
-      <td class="hm" style="font-family:ui-monospace,monospace;font-size:13px">${esc(p.oem)}</td><td class="hm">${COND[p.condition]?.[0] || ""}</td>
-      <td><b>${money(p.price)}</b></td><td class="hm">${p.stock_total}</td><td><span class="st ${p.status}">${p.status === "active" ? "На сайте" : "Скрыт"}</span></td></tr>`).join("") || `<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--muted)">Ничего не найдено</td></tr>`;
-    $$("[data-edit]").forEach(b => b.onclick = () => editProduct(+b.dataset.edit, load));
+    const d = await api("/parts?" + new URLSearchParams(Object.entries({ ...PF, per: 50 }).filter(([, v]) => v)));
+    $("#tb").innerHTML = d.items.map(p => `<tr><td><input type="checkbox" data-sel="${p.id}" ${SEL.has(p.id) ? "checked" : ""} style="width:auto"></td>
+      <td>${p.images[0] ? `<img class="thumb" src="${esc(imgUrl(p.images[0]))}">` : `<span class="thumb">${icon("other")}</span>`}</td>
+      <td><span class="lnk" data-edit="${p.id}">${esc(p.title)}</span><div class="note" style="margin:2px 0 0">${esc([B(p.brand_id)?.name, Mo(p.model_id)?.name, G(p.generation_id)?.name].filter(Boolean).join(" "))} · ${esc(C(p.category_id)?.name || "без категории")}</div></td>
+      <td class="hm mono" style="font-size:13px">${esc(p.oem)}</td><td class="hm">${p.condition === "new" ? "Новый" : "Б/у"}</td>
+      <td><b>${p.price ? money(p.price) : "по запросу"}</b></td><td class="hm">${p.qty_total ? p.qty_total + " шт." : "под заказ"}</td><td><span class="st ${p.status}">${p.status === "active" ? "На сайте" : "Скрыт"}</span></td></tr>`).join("") || `<tr><td colspan="8" style="text-align:center;padding:34px;color:var(--muted)">Товаров нет</td></tr>`;
+    $$("[data-edit]").forEach(b => b.onclick = () => editPart(+b.dataset.edit, load));
     $$("[data-sel]").forEach(c => c.onchange = () => { c.checked ? SEL.add(+c.dataset.sel) : SEL.delete(+c.dataset.sel); bulkBar(); });
     bulkBar();
     const pages = Math.ceil(d.total / 50);
@@ -122,94 +126,142 @@ async function products(m) {
   load();
 }
 
-// сжатие фото в WebP перед загрузкой
-async function compress(file, max = 1400) {
+async function compress(file, max = 1600) {
   const img = await createImageBitmap(file);
   const k = Math.min(1, max / Math.max(img.width, img.height));
   const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
   c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-  let q = 0.82, url;
-  do { url = c.toDataURL("image/webp", q); q -= 0.12; } while (url.length > 1.3e6 && q > 0.3);
+  let q = .84, url; do { url = c.toDataURL("image/webp", q); q -= .1; } while (url.length > 1.4e6 && q > .3);
+  if (!url.startsWith("data:image/webp")) url = c.toDataURL("image/jpeg", .85);
   return { data: url, mime: url.slice(5, url.indexOf(";")) };
 }
-async function upload(file) { const d = await compress(file); return (await api("/images", { method: "POST", body: d })).id; }
+const upload = async f => (await api("/images", { method: "POST", body: await compress(f) })).id;
 
-async function editProduct(id, after) {
-  const p = id ? await api("/products/" + id) : { brand: "Hyundai", model: "", condition: "new_orig", category: "bumper", stock: {}, images: [], status: "active" };
-  const wrap = document.createElement("div"); wrap.className = "modal";
-  let imgs = [...(p.images || [])];
-  wrap.innerHTML = `<form class="pn" id="pf">
-    <h2>${id ? "Товар №" + id : "Новый товар"}<span class="sp"></span><button type="button" class="btn sm ghost" id="x">Закрыть</button></h2>
-    <div class="fld"><label>Название *</label><input name="title" required value="${esc(p.title || "")}" placeholder="Бампер передний Hyundai Tucson 2021-2024"></div>
-    <div class="g3"><div class="fld"><label>Марка</label><select name="brand" id="eb">${Object.keys(MODELS).map(b => `<option ${b === p.brand ? "selected" : ""}>${b}</option>`).join("")}</select></div>
-      <div class="fld"><label>Модель</label><input name="model" list="ml" value="${esc(p.model || "")}"><datalist id="ml"></datalist></div>
-      <div class="fld"><label>OEM-номер</label><input name="oem" value="${esc(p.oem || "")}" placeholder="86511-N9000"></div></div>
-    <div class="g3"><div class="fld"><label>Год с</label><input name="year_from" type="number" value="${p.year_from || ""}"></div><div class="fld"><label>Год по</label><input name="year_to" type="number" value="${p.year_to || ""}"></div>
-      <div class="fld"><label>Сторона</label><select name="side"><option value="">—</option><option value="L" ${p.side === "L" ? "selected" : ""}>Левая</option><option value="R" ${p.side === "R" ? "selected" : ""}>Правая</option></select></div></div>
-    <div class="g3"><div class="fld"><label>Категория</label><select name="category">${CATS.map(([k, t]) => `<option value="${k}" ${k === p.category ? "selected" : ""}>${t}</option>`).join("")}</select></div>
-      <div class="fld"><label>Состояние</label><select name="condition">${Object.entries(COND).map(([k, [t]]) => `<option value="${k}" ${k === p.condition ? "selected" : ""}>${t}</option>`).join("")}</select></div>
-      <div class="fld"><label>Статус</label><select name="status"><option value="active">На сайте</option><option value="hidden" ${p.status === "hidden" ? "selected" : ""}>Скрыт</option></select></div></div>
-    <div class="g2"><div class="fld"><label>Цена, ₸ *</label><input name="price" type="number" required value="${p.price || ""}"></div><div class="fld"><label>Старая цена (для скидки)</label><input name="old_price" type="number" value="${p.old_price || ""}"></div></div>
-    <div class="fld"><label>Остатки по складам, шт.</label><div class="g5">${CITIES.map(c => `<div><small style="color:var(--muted);font-weight:600">${c}</small><input type="number" min="0" data-stock="${c}" value="${(p.stock || {})[c] || ""}" style="border:1.5px solid var(--line);border-radius:10px;padding:9px;width:100%"></div>`).join("")}</div></div>
-    <div class="fld"><label>Фотографии (первое — главное, перетаскивайте для порядка)</label><div class="imgs" id="imgs"></div></div>
-    <div class="fld"><label>Описание</label><textarea name="description">${esc(p.description || "")}</textarea></div>
-    <div class="foot"><button class="btn">Сохранить</button>${id ? `<button type="button" class="btn ghost" id="dup">Дублировать</button><span style="flex:1"></span><button type="button" class="btn ghost" id="del" style="color:var(--red)">Удалить</button>` : ""}</div>
+async function editPart(id, after) {
+  const p = id ? await api("/parts/" + id) : { brand_id: R.brands[0]?.id, condition: "new", stock: {}, images: [], status: "active" };
+  const ro = !CAN.parts_edit; // менеджер: только цена и наличие
+  const w = document.createElement("div"); w.className = "mdl"; let imgs = [...(p.images || [])];
+  w.innerHTML = `<form class="pn ${ro ? "ro-mode" : ""}" id="pf">
+    <h2>${id ? "Товар №" + id : "Новый товар"}<span class="sp"></span><button type="button" class="btn sm line-d" id="x">Закрыть</button></h2>
+    ${ro ? '<p class="note" style="margin-top:-8px">Ваша роль может менять только цену и наличие.</p>' : ""}
+    <div class="${ro ? "ro" : ""}">
+    <div class="fld"><label>Название *</label><input name="title" required value="${esc(p.title || "")}" placeholder="Капот Hyundai Tucson NX4"></div>
+    <div class="g2"><div class="fld"><label>OEM-артикул</label><input name="oem" class="mono" value="${esc(p.oem || "")}" placeholder="66400-N9000"></div>
+      <div class="fld"><label>Качество *</label><select name="condition">${Object.entries(COND).map(([k, v]) => `<option value="${k}" ${k === p.condition ? "selected" : ""}>${v.label}</option>`).join("")}</select></div></div>
+    <div class="g3"><div class="fld"><label>Марка</label><select name="brand_id" id="eb">${R.brands.map(b => `<option value="${b.id}" ${b.id == p.brand_id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select></div>
+      <div class="fld"><label>Модель</label><select name="model_id" id="em"></select></div>
+      <div class="fld"><label>Поколение</label><select name="generation_id" id="eg"></select></div></div>
+    <div class="g3"><div class="fld"><label>Год с</label><input name="year_from" type="number" min="1990" max="2100" value="${p.year_from || ""}" placeholder="по поколению"></div><div class="fld"><label>Год по</label><input name="year_to" type="number" min="1990" max="2100" value="${p.year_to || ""}" placeholder="по поколению"></div>
+      <div class="fld"><label>Категория</label><select name="category_id"><option value="">— выберите —</option>${catOptions(p.category_id)}</select></div></div>
+    <div class="fld" style="background:#f6f6f4;padding:14px;border-radius:12px"><label class="ck"><input type="checkbox" name="compat_verified" ${p.compat_verified ? "checked" : ""}>Совместимость проверена по каталогу производителя</label>
+      <span class="help">Без галочки покупатель увидит предупреждение «Совместимость не подтверждена — уточните по VIN».</span>
+      <input name="compat_note" value="${esc(p.compat_note || "")}" placeholder="Примечание: например, только для 2.0 MPI, без омывателя фар" style="margin-top:6px"></div>
+    </div>
+    <div class="g2"><div class="fld"><label>Цена, ₸ (0 — «цена по запросу»)</label><input name="price" type="number" min="0" value="${p.price || ""}"></div><div class="fld"><label>Статус</label><select name="status" ${ro ? "disabled" : ""}><option value="active">На сайте</option><option value="hidden" ${p.status === "hidden" ? "selected" : ""}>Скрыт</option></select></div></div>
+    <div class="fld"><label>Наличие по собственным точкам, шт. (пусто — «под заказ»)</label><div class="g4">${own().map(l => `<div><small style="color:var(--muted);font-weight:600">${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</small><input type="number" min="0" data-stock="${l.id}" value="${p.stock?.[l.id] || ""}" style="border:1px solid var(--line);border-radius:10px;padding:10px;width:100%"></div>`).join("")}</div></div>
+    <div class="${ro ? "ro" : ""}">
+    <div class="fld"><label>Фотографии (первое — главное; перетаскивайте для порядка)</label><div class="imgs" id="imgs"></div></div>
+    <div class="fld"><label>Описание</label><textarea name="description" placeholder="Состояние, комплектность, особенности">${esc(p.description || "")}</textarea></div></div>
+    <div class="foot"><button class="btn">Сохранить</button>${id && !ro ? `<button type="button" class="btn line-d" id="dup">Дублировать</button><span style="flex:1"></span><button type="button" class="btn line-d" id="del" style="color:var(--err)">Удалить</button>` : ""}</div>
   </form>`;
-  document.body.appendChild(wrap);
-  const close = () => wrap.remove();
-  $("#x", wrap).onclick = close; wrap.onclick = e => { if (e.target === wrap) close(); };
-  const ml = () => $("#ml", wrap).innerHTML = (MODELS[$("#eb", wrap).value] || []).map(x => `<option>${x}</option>`).join(""); ml(); $("#eb", wrap).onchange = ml;
+  document.body.appendChild(w);
+  const close = () => w.remove(); $("#x", w).onclick = close; w.onclick = e => { if (e.target === w) close(); };
+  const fm = (sel) => { const b = $("#eb", w).value; $("#em", w).innerHTML = `<option value="">— модель —</option>` + R.models.filter(x => x.brand_id == b).map(x => `<option value="${x.id}" ${x.id == sel ? "selected" : ""}>${esc(x.name)}</option>`).join(""); };
+  const fg = (sel) => { const mm = $("#em", w).value; $("#eg", w).innerHTML = `<option value="">все / по годам</option>` + R.generations.filter(x => x.model_id == mm).map(x => `<option value="${x.id}" ${x.id == sel ? "selected" : ""}>${esc(x.name)} · ${x.year_from}–${x.year_to || "н.в."}</option>`).join(""); };
+  fm(p.model_id); fg(p.generation_id);
+  $("#eb", w).onchange = () => { fm(); fg(); }; $("#em", w).onchange = () => fg();
   let drag;
-  const drawImgs = () => {
-    $("#imgs", wrap).innerHTML = imgs.map((s, i) => `<div class="im" draggable="true" data-i="${i}"><img src="${esc(imgUrl(s))}"><button type="button" data-rm="${i}">✕</button>${i ? "" : '<span class="first">Главное</span>'}</div>`).join("") + `<label class="up">+ Фото<input type="file" accept="image/*" multiple hidden id="fi"></label>`;
-    $$("[data-rm]", wrap).forEach(b => b.onclick = () => { imgs.splice(+b.dataset.rm, 1); drawImgs(); });
-    $$(".im", wrap).forEach(el => { el.ondragstart = () => drag = +el.dataset.i; el.ondragover = e => e.preventDefault(); el.ondrop = () => { const [x] = imgs.splice(drag, 1); imgs.splice(+el.dataset.i, 0, x); drawImgs(); }; });
-    $("#fi", wrap).onchange = async e => {
-      const files = [...e.target.files]; toast("Загрузка фото: " + files.length);
-      for (const f of files) { try { imgs.push(await upload(f)); drawImgs(); } catch { } }
-      toast("Фото загружены");
-    };
+  const draw = () => {
+    $("#imgs", w).innerHTML = imgs.map((s, i) => `<div class="im" draggable="true" data-i="${i}"><img src="${esc(imgUrl(s))}"><button type="button" data-rm="${i}">×</button>${i ? "" : '<span class="first">Главное</span>'}</div>`).join("") + `<label class="up">+ Фото<input type="file" accept="image/*" multiple hidden id="fi"></label>`;
+    $$("[data-rm]", w).forEach(b => b.onclick = () => { imgs.splice(+b.dataset.rm, 1); draw(); });
+    $$(".im", w).forEach(el => { el.ondragstart = () => drag = +el.dataset.i; el.ondragover = e => e.preventDefault(); el.ondrop = () => { const [x] = imgs.splice(drag, 1); imgs.splice(+el.dataset.i, 0, x); draw(); }; });
+    $("#fi", w).onchange = async e => { const fs = [...e.target.files]; toast("Загрузка фото: " + fs.length); for (const f of fs) { try { imgs.push(await upload(f)); draw(); } catch { } } toast("Фото загружены"); };
   };
-  drawImgs();
-  const collect = () => { const d = Object.fromEntries(new FormData($("#pf", wrap))); d.stock = {}; $$("[data-stock]", wrap).forEach(i => d.stock[i.dataset.stock] = +i.value || 0); d.images = imgs; return d; };
-  $("#pf", wrap).onsubmit = async e => {
-    e.preventDefault(); const d = collect();
-    if (id) await api("/products/" + id, { method: "PUT", body: d }); else await api("/products", { method: "POST", body: d });
-    toast("Сохранено"); close(); after ? after() : nav();
-  };
-  $("#dup", wrap)?.addEventListener("click", async () => { const d = collect(); d.images = []; d.title += " (копия)"; const r = await api("/products", { method: "POST", body: d }); toast("Создана копия"); close(); editProduct(r.id, after); });
-  $("#del", wrap)?.addEventListener("click", async () => { if (!confirm("Удалить товар?")) return; await api("/products/" + id, { method: "DELETE" }); toast("Удалено"); close(); after ? after() : nav(); });
+  draw();
+  const collect = () => { const f = $("#pf", w), d = Object.fromEntries(new FormData(f)); d.compat_verified = f.compat_verified.checked; d.stock = {}; $$("[data-stock]", w).forEach(i => d.stock[i.dataset.stock] = +i.value || 0); d.images = imgs; if (ro) d.status = p.status; return d; };
+  $("#pf", w).onsubmit = async e => { e.preventDefault(); const d = collect(); if (id) await api("/parts/" + id, { method: "PUT", body: d }); else await api("/parts", { method: "POST", body: d }); toast("Сохранено"); close(); after ? after() : nav(); };
+  $("#dup", w)?.addEventListener("click", async () => { const d = collect(); d.images = []; d.title += " (копия)"; const r = await api("/parts", { method: "POST", body: d }); toast("Создана копия"); close(); editPart(r.id, after); });
+  $("#del", w)?.addEventListener("click", async () => { if (!confirm("Удалить товар без возможности восстановления?")) return; await api("/parts/" + id, { method: "DELETE" }); toast("Удалено"); close(); after ? after() : nav(); });
 }
 
 // ---------- заказы и заявки ----------
-const STAT = {
-  orders: [["new", "Новый"], ["confirmed", "Подтверждён"], ["shipped", "Отправлен"], ["done", "Выполнен"], ["cancelled", "Отменён"]],
-  requests: [["new", "Новая"], ["work", "В работе"], ["done", "Обработана"], ["cancelled", "Отказ"]],
-};
-async function leads(m, t, st = "") {
-  m.innerHTML = `<h1>${t === "orders" ? "Заказы" : "Заявки на подбор по VIN"}</h1><div class="panel"><div class="bar"><select id="ls"><option value="">Все</option>${STAT[t].map(([k, v]) => `<option value="${k}" ${k === st ? "selected" : ""}>${v}</option>`).join("")}</select></div><div class="tw"><table class="t"><tbody id="lt"></tbody></table></div></div>`;
-  $("#ls").onchange = e => leads(m, t, e.target.value);
-  const d = await api(`/${t}?` + (st ? "status=" + st : ""));
-  const wa = ph => "https://wa.me/" + String(ph).replace(/\D/g, "").replace(/^8/, "7");
+const LK = { vin: "Подбор по VIN", oem: "Запрос по артикулам", callback: "Обратный звонок", compat: "Уточнить совместимость" };
+const STAT = { orders: [["new", "Новый"], ["confirmed", "Подтверждён"], ["shipped", "Отправлен"], ["done", "Выполнен"], ["cancelled", "Отменён"]], leads: [["new", "Новая"], ["work", "В работе"], ["done", "Обработана"], ["cancelled", "Отказ"]] };
+async function leads(m, t, f = {}) {
+  m.innerHTML = `<h1>${t === "orders" ? "Заказы" : "Заявки"}</h1><div class="pnl"><div class="bar"><select id="ls"><option value="">Все статусы</option>${STAT[t].map(([k, v]) => `<option value="${k}" ${k === f.status ? "selected" : ""}>${v}</option>`).join("")}</select>
+    ${t === "leads" ? `<select id="lk"><option value="">Все типы</option>${Object.entries(LK).map(([k, v]) => `<option value="${k}" ${k === f.kind ? "selected" : ""}>${v}</option>`).join("")}</select>` : ""}</div><div class="tw"><table class="t"><tbody id="lt"></tbody></table></div></div>`;
+  $("#ls").onchange = e => leads(m, t, { ...f, status: e.target.value }); $("#lk")?.addEventListener("change", e => leads(m, t, { ...f, kind: e.target.value }));
+  const d = await api(`/${t}?` + new URLSearchParams(Object.entries(f).filter(([, v]) => v)));
+  const waL = ph => "https://wa.me/" + String(ph).replace(/\D/g, "").replace(/^8(\d{10})$/, "7$1");
   $("#lt").innerHTML = d.items.map(x => `<tr>
-    <td style="width:90px"><b>№${x.id}</b><div class="note" style="margin:0">${esc(x.created_at?.slice(0, 16))}</div></td>
-    <td><b>${esc(x.name)}</b> · <a class="lnk" href="tel:${esc(x.phone)}">${esc(x.phone)}</a> · <a class="lnk" href="${wa(x.phone)}" target="_blank">WhatsApp</a>
-      <div class="order-items">${t === "orders" ? (x.items || []).map(i => `<div>• ${esc(i.title)} <span style="color:var(--muted)">${esc(i.oem)}</span> × ${i.qty} — ${money(i.price * i.qty)}</div>`).join("") + `<div><b>Итого: ${money(x.total)}</b> · ${esc(x.city)}</div>` : `<div>VIN: <b style="font-family:ui-monospace,monospace">${esc(x.vin || "—")}</b> ${esc(x.brand)} ${esc(x.model)}</div><div>${esc(x.text)}</div>`}
-      ${x.vin && t === "orders" ? `<div>VIN: ${esc(x.vin)}</div>` : ""}${x.comment ? `<div>💬 ${esc(x.comment)}</div>` : ""}</div>
-      <input data-note="${x.id}" value="${esc(x.note || "")}" placeholder="Заметка менеджера" style="margin-top:6px;width:100%;border:1.5px solid var(--line);border-radius:8px;padding:6px 8px"></td>
-    <td style="width:170px"><select data-st="${x.id}" style="height:36px;border:1.5px solid var(--line);border-radius:8px;width:100%">${STAT[t].map(([k, v]) => `<option value="${k}" ${k === x.status ? "selected" : ""}>${v}</option>`).join("")}</select></td></tr>`).join("") || `<tr><td style="text-align:center;padding:30px;color:var(--muted)">Пока пусто</td></tr>`;
+    <td style="width:120px;vertical-align:top"><b>№${x.id}</b><div class="note" style="margin:2px 0">${esc(x.created_at?.slice(0, 16))}</div>${t === "leads" ? `<span class="st">${LK[x.kind] || x.kind}</span>` : ""}</td>
+    <td style="vertical-align:top"><b>${esc(x.name || "Без имени")}</b> · <a class="lnk" href="tel:${esc(x.phone)}">${esc(x.phone)}</a> · <a class="lnk" href="${waL(x.phone)}" target="_blank">WhatsApp</a>
+      <div style="font-size:13.5px;margin-top:6px">${t === "orders" ? x.items.map(i => `<div>• <a class="lnk" href="${esc(i.url)}" target="_blank">${esc(i.title)}</a> <span class="mono" style="color:var(--muted)">${esc(i.oem)}</span> × ${i.qty} — ${i.price ? money(i.price * i.qty) : "по запросу"}</div>`).join("") + `<div style="margin-top:4px"><b>Итого: ${money(x.total)}</b> · ${esc([x.country, x.city].filter(Boolean).join(", "))}</div>`
+        : `${x.vin ? `<div>VIN: <b class="mono">${esc(x.vin)}</b></div>` : ""}${x.car ? `<div>Авто: ${esc(x.car)}</div>` : ""}${x.items.map(i => `<div>• <span class="mono">${esc(i.oem)}</span> ${esc(i.name)} × ${i.qty}</div>`).join("")}${x.text ? `<div style="white-space:pre-line">${esc(x.text)}</div>` : ""}${x.page ? `<div><a class="lnk" href="${esc(x.page)}" target="_blank">страница</a></div>` : ""}`}
+      ${x.comment ? `<div>💬 ${esc(x.comment)}</div>` : ""}</div>
+      <input data-note="${x.id}" value="${esc(x.note || "")}" placeholder="Заметка менеджера" style="margin-top:8px;width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 9px"></td>
+    <td style="width:170px;vertical-align:top"><select data-st="${x.id}" style="height:38px;border:1px solid var(--line);border-radius:9px;width:100%">${STAT[t].map(([k, v]) => `<option value="${k}" ${k === x.status ? "selected" : ""}>${v}</option>`).join("")}</select></td></tr>`).join("") || `<tr><td style="text-align:center;padding:34px;color:var(--muted)">Пока пусто</td></tr>`;
   const save = async id => { await api(`/${t}/${id}`, { method: "PUT", body: { status: $(`[data-st="${id}"]`).value, note: $(`[data-note="${id}"]`).value } }); toast("Сохранено"); counters(); };
-  $$("[data-st]").forEach(s => s.onchange = () => save(s.dataset.st));
-  $$("[data-note]").forEach(s => s.onchange = () => save(s.dataset.note));
+  $$("[data-st]").forEach(s => s.onchange = () => save(s.dataset.st)); $$("[data-note]").forEach(s => s.onchange = () => save(s.dataset.note));
+}
+
+// ---------- справочники ----------
+async function refSave(t, row, id) { const r = await api(`/ref/${t}${id ? "/" + id : ""}`, { method: id ? "PUT" : "POST", body: row }); await refs(true); toast("Сохранено"); return r; }
+async function refDel(t, id) { if (!confirm("Удалить?")) return false; await api(`/ref/${t}/${id}`, { method: "DELETE" }); await refs(true); toast("Удалено"); return true; }
+const activeCk = (v) => `<label class="ck" style="font-size:13px"><input type="checkbox" data-k="active" ${v ? "checked" : ""}>видно</label>`;
+const rowData = el => { const o = {}; $$("[data-k]", el).forEach(i => o[i.dataset.k] = i.type === "checkbox" ? i.checked : i.value); return o; };
+
+async function cars(m) {
+  await refs(true);
+  m.innerHTML = `<h1>Марки, модели и поколения</h1><p class="note" style="margin-top:-10px;margin-bottom:16px">Покупатели видят только отмеченные «видно». Годы поколения задают диапазон в подборе (сайт показывает годы с 2015). Модель с товарами удалить нельзя — скройте её.</p><div id="tr"></div>
+  <div class="pnl"><h3>Добавить марку</h3><div class="tree-ed"><div class="row" id="nb"><input data-k="name" placeholder="Например: Genesis"><input data-k="sort" type="number" placeholder="порядок" style="width:90px"><button class="btn sm" id="nb-add">Добавить</button></div></div></div>`;
+  const draw = () => {
+    $("#tr", m).innerHTML = R.brands.map(b => `<div class="pnl tree-ed">
+      <div class="row" data-t="brands" data-id="${b.id}"><input data-k="name" class="nm" value="${esc(b.name)}" style="font-size:18px"><input data-k="sort" type="number" value="${b.sort}" style="width:70px" title="порядок">${activeCk(b.active)}<button class="btn sm line-d" data-save>Сохранить</button><button class="btn sm line-d" data-del style="color:var(--err)">Удалить</button></div>
+      ${R.models.filter(x => x.brand_id == b.id).map(md => `<div class="m"><div class="row" data-t="models" data-id="${md.id}"><input type="hidden" data-k="brand_id" value="${b.id}"><input data-k="name" class="nm" value="${esc(md.name)}"><input data-k="sort" type="number" value="${md.sort}" style="width:70px">${activeCk(md.active)}<button class="btn sm line-d" data-save>✓</button><button class="btn sm line-d" data-del>×</button></div>
+        <div class="m">${R.generations.filter(g => g.model_id == md.id).map(g => `<div class="row" data-t="generations" data-id="${g.id}"><input type="hidden" data-k="model_id" value="${md.id}"><input data-k="name" value="${esc(g.name)}" placeholder="Поколение" style="width:120px"><input data-k="year_from" type="number" value="${g.year_from || ""}" placeholder="с" style="width:80px">–<input data-k="year_to" type="number" value="${g.year_to || ""}" placeholder="н.в." style="width:80px"><input data-k="body" value="${esc(g.body || "")}" placeholder="кузов/модиф." style="width:130px"><input type="hidden" data-k="sort" value="${g.sort}">${activeCk(g.active)}<button class="btn sm line-d" data-save>✓</button><button class="btn sm line-d" data-del>×</button></div>`).join("")}
+          <div class="row" data-t="generations" data-new><input type="hidden" data-k="model_id" value="${md.id}"><input data-k="name" placeholder="+ поколение" style="width:120px"><input data-k="year_from" type="number" placeholder="с" style="width:80px">–<input data-k="year_to" type="number" placeholder="н.в." style="width:80px"><button class="btn sm" data-save>Добавить</button></div></div></div>`).join("")}
+      <div class="m"><div class="row" data-t="models" data-new><input type="hidden" data-k="brand_id" value="${b.id}"><input data-k="name" placeholder="+ новая модель ${esc(b.name)}" class="nm"><button class="btn sm" data-save>Добавить модель</button></div></div></div>`).join("");
+    $$("[data-save]", m).forEach(btn => btn.onclick = async () => { const row = btn.closest(".row"); const d = rowData(row); if (row.dataset.new != null) d.active = true; await refSave(row.dataset.t, d, row.dataset.id); draw(); });
+    $$("[data-del]", m).forEach(btn => btn.onclick = async () => { const row = btn.closest(".row"); if (await refDel(row.dataset.t, row.dataset.id)) draw(); });
+  };
+  draw();
+  $("#nb-add", m).onclick = async () => { const d = rowData($("#nb", m)); d.active = true; await refSave("brands", d); cars(m); };
+}
+
+async function cats(m) {
+  await refs(true);
+  m.innerHTML = `<h1>Категории</h1><p class="note" style="margin-top:-10px;margin-bottom:16px">Группы и подкатегории каталога. Товары привязываются к подкатегориям. Адрес (slug) формируется из названия автоматически.</p><div id="ct"></div>
+  <div class="pnl"><h3>Новая группа</h3><div class="tree-ed"><div class="row" id="ng"><input data-k="name" placeholder="Название группы" class="nm"><select data-k="icon">${ICON_KEYS.map(k => `<option>${k}</option>`).join("")}</select><button class="btn sm" id="ng-add">Добавить группу</button></div></div></div>`;
+  const draw = () => {
+    $("#ct", m).innerHTML = groups().map(g => `<div class="pnl tree-ed"><div class="row" data-id="${g.id}"><span style="width:36px;height:36px;border-radius:10px;background:var(--ink);color:#fff;display:grid;place-items:center">${icon(g.icon).replace("<svg", '<svg width="20" height="20"')}</span><input data-k="name" class="nm" value="${esc(g.name)}" style="font-size:17px;min-width:260px"><select data-k="icon">${ICON_KEYS.map(k => `<option ${k === g.icon ? "selected" : ""}>${k}</option>`).join("")}</select><input data-k="sort" type="number" value="${g.sort}" style="width:70px"><input type="hidden" data-k="slug" value="${esc(g.slug)}">${activeCk(g.active)}<button class="btn sm line-d" data-save>Сохранить</button><button class="btn sm line-d" data-del style="color:var(--err)">Удалить</button></div>
+      <div class="m">${subs(g.id).map(s => `<div class="row" data-id="${s.id}"><input type="hidden" data-k="parent_id" value="${g.id}"><input data-k="name" value="${esc(s.name)}" style="min-width:260px"><input data-k="sort" type="number" value="${s.sort}" style="width:70px"><input type="hidden" data-k="slug" value="${esc(s.slug)}">${activeCk(s.active)}<button class="btn sm line-d" data-save>✓</button><button class="btn sm line-d" data-del>×</button></div>`).join("")}
+      <div class="row" data-new><input type="hidden" data-k="parent_id" value="${g.id}"><input data-k="name" placeholder="+ подкатегория" style="min-width:260px"><button class="btn sm" data-save>Добавить</button></div></div></div>`).join("");
+    $$("[data-save]", m).forEach(b => b.onclick = async () => { const row = b.closest(".row"); const d = rowData(row); if (row.dataset.new != null) d.active = true; await refSave("categories", d, row.dataset.id); draw(); });
+    $$("[data-del]", m).forEach(b => b.onclick = async () => { if (await refDel("categories", b.closest(".row").dataset.id)) draw(); });
+  };
+  draw();
+  $("#ng-add", m).onclick = async () => { const d = rowData($("#ng", m)); d.active = true; d.sort = groups().length; await refSave("categories", d); cats(m); };
+}
+
+async function locs(m) {
+  await refs(true);
+  m.innerHTML = `<h1>Магазины, склады и партнёры</h1><p class="note" style="margin-top:-10px;margin-bottom:16px">На сайте собственные точки и партнёры показываются раздельно. Наличие товаров ведётся только по собственным магазинам и складам. Не заполняйте адрес, пока он не подтверждён.</p>
+  <div class="pnl tw"><table class="t"><thead><tr><th>Город</th><th>Тип</th><th>Название</th><th>Адрес</th><th>Телефон</th><th>Часы работы</th><th>Порядок</th><th></th><th></th></tr></thead><tbody id="lb"></tbody></table></div>`;
+  const tr = (l = {}) => `<tr data-id="${l.id || ""}"><td><input data-k="city" value="${esc(l.city || "")}" placeholder="Город"></td><td><select data-k="kind">${Object.entries(LOC_KIND).map(([k, v]) => `<option value="${k}" ${k === l.kind ? "selected" : ""}>${v}</option>`).join("")}</select></td>
+    <td><input data-k="name" value="${esc(l.name || "")}"></td><td><input data-k="address" value="${esc(l.address || "")}"></td><td><input data-k="phone" value="${esc(l.phone || "")}"></td><td><input data-k="hours" value="${esc(l.hours || "")}"></td><td><input data-k="sort" type="number" value="${l.sort ?? ""}" style="width:64px"></td>
+    <td>${l.id ? activeCk(l.active) : ""}<input type="hidden" data-k="note" value="${esc(l.note || "")}"></td><td style="white-space:nowrap"><button class="btn sm ${l.id ? "line-d" : ""}" data-save>${l.id ? "✓" : "Добавить"}</button>${l.id ? ' <button class="btn sm line-d" data-del>×</button>' : ""}</td></tr>`;
+  const draw = () => {
+    $("#lb", m).innerHTML = R.locations.map(tr).join("") + tr({ kind: "partner" });
+    $$("[data-save]", m).forEach(b => b.onclick = async () => { const row = b.closest("tr"); const d = rowData(row); if (!row.dataset.id) d.active = true; await refSave("locations", d, row.dataset.id); draw(); });
+    $$("[data-del]", m).forEach(b => b.onclick = async () => { if (await refDel("locations", b.closest("tr").dataset.id)) draw(); });
+  };
+  draw();
 }
 
 // ---------- импорт / экспорт ----------
-const HEAD = ["title", "oem", "brand", "model", "year_from", "year_to", "category", "side", "condition", "price", "old_price", ...CITIES, "description", "images", "status"];
-const RU_HEAD = { "название": "title", "наименование": "title", "oem": "oem", "артикул": "oem", "номер": "oem", "марка": "brand", "модель": "model", "год с": "year_from", "год по": "year_to", "категория": "category", "сторона": "side", "состояние": "condition", "цена": "price", "старая цена": "old_price", "описание": "description", "фото": "images", "статус": "status" };
-const CAT_RU = Object.fromEntries(CATS.map(([k, t]) => [t.toLowerCase(), k]));
-const COND_RU = { "новый": "new_orig", "новый оригинал": "new_orig", "оригинал": "new_orig", "б/у": "used_orig", "бу": "used_orig", "б/у оригинал": "used_orig", "аналог": "new_copy", "копия": "new_copy" };
 function parseCSV(text) {
-  const sep = (text.split("\n")[0].match(/;/g) || []).length >= (text.split("\n")[0].match(/,/g) || []).length ? ";" : ",";
+  const first = text.split("\n")[0], sep = (first.match(/;/g) || []).length >= (first.match(/,/g) || []).length ? ";" : ",";
   const rows = []; let row = [], cur = "", q = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -219,79 +271,93 @@ function parseCSV(text) {
   if (cur || row.length) { row.push(cur); rows.push(row); }
   return rows.filter(r => r.some(c => c.trim()));
 }
-function rowsToProducts(rows) {
-  const head = rows[0].map(h => { const k = h.trim().toLowerCase().replace(/^﻿/, ""); return RU_HEAD[k] || CITIES.find(c => c.toLowerCase() === k) || k; });
-  return rows.slice(1).map(r => {
-    const o = { stock: {} };
-    head.forEach((h, i) => { const v = (r[i] || "").trim(); if (CITIES.includes(h)) o.stock[h] = +v || 0; else o[h] = v; });
-    o.category = CAT[o.category] ? o.category : CAT_RU[(o.category || "").toLowerCase()] || "other";
-    o.condition = COND[o.condition] ? o.condition : COND_RU[(o.condition || "").toLowerCase()] || "new_orig";
-    o.price = +String(o.price || "").replace(/[^\d.]/g, "") || 0; o.old_price = +String(o.old_price || "").replace(/[^\d.]/g, "") || 0;
-    o.side = /^(l|лев)/i.test(o.side || "") ? "L" : /^(r|прав)/i.test(o.side || "") ? "R" : "";
-    o.images = o.images ? o.images.split(/[\s|]+/).filter(Boolean) : [];
-    o.status = /скры|hidden/i.test(o.status || "") ? "hidden" : "active";
+const lc = s => String(s || "").trim().toLowerCase().replace(/ё/g, "е");
+const HEAD = { "название": "title", "наименование": "title", "oem": "oem", "артикул": "oem", "oem-артикул": "oem", "марка": "brand", "модель": "model", "поколение": "gen", "год с": "year_from", "год по": "year_to", "категория": "cat", "подкатегория": "cat", "качество": "cond", "состояние": "cond", "цена": "price", "описание": "description", "фото": "images", "совместимость подтверждена": "verified", "статус": "status" };
+function rowsToParts(rows) {
+  const locByCity = Object.fromEntries(own().map(l => [lc(l.city), l.id]));
+  const head = rows[0].map(h => { const k = lc(h).replace(/^﻿/, ""); return HEAD[k] || (locByCity[k] ? "loc:" + locByCity[k] : k); });
+  return rows.slice(1).map((r, n) => {
+    const o = { stock: {}, warn: [] }, raw = {};
+    head.forEach((h, i) => { const v = (r[i] || "").trim(); if (h.startsWith("loc:")) o.stock[h.slice(4)] = +v || 0; else raw[h] = v; });
+    o.title = raw.title; o.oem = raw.oem || ""; o.description = raw.description || "";
+    const b = R.brands.find(x => lc(x.name) === lc(raw.brand)); if (raw.brand && !b) o.warn.push(`марка «${raw.brand}»`); o.brand_id = b?.id;
+    const mm = R.models.find(x => x.brand_id == b?.id && (lc(x.name) === lc(raw.model) || lc(x.name).split(" / ").includes(lc(raw.model)))); if (raw.model && !mm) o.warn.push(`модель «${raw.model}»`); o.model_id = mm?.id;
+    const g = R.generations.find(x => x.model_id == mm?.id && lc(x.name).startsWith(lc(raw.gen))); if (raw.gen && !g) o.warn.push(`поколение «${raw.gen}»`); o.generation_id = raw.gen ? g?.id : null;
+    const c = R.categories.find(x => x.parent_id && lc(x.name) === lc(raw.cat)); if (raw.cat && !c) o.warn.push(`категория «${raw.cat}»`); o.category_id = c?.id;
+    o.year_from = +raw.year_from || null; o.year_to = +raw.year_to || null;
+    const cd = lc(raw.cond); o.condition = /б\/?у|с автомоб|used|снят/.test(cd) ? "used" : /нов|new/.test(cd) || !cd ? "new" : null;
+    if (!o.condition) { o.warn.push(`качество «${raw.cond}» (допустимо: новый / б/у)`); }
+    o.price = +String(raw.price || "").replace(/[^\d]/g, "") || 0;
+    o.images = raw.images ? raw.images.split(/[\s|]+/).filter(x => /^https?:/.test(x)) : [];
+    o.compat_verified = /^(да|yes|1|\+)/i.test(raw.verified || ""); o.status = /скры|hidden/i.test(raw.status || "") ? "hidden" : "active";
+    o.line = n + 2;
     return o;
   }).filter(o => o.title);
 }
 const toCSV = rows => "﻿" + rows.map(r => r.map(c => { const s = String(c ?? ""); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(";")).join("\n");
 const download = (name, text) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" })); a.download = name; a.click(); };
-
-function imp(m) {
+async function imp(m) {
+  await refs(true);
+  const H = ["Название", "OEM", "Марка", "Модель", "Поколение", "Год с", "Год по", "Категория", "Качество", "Цена", ...own().map(l => l.city), "Описание", "Фото", "Совместимость подтверждена"];
   m.innerHTML = `<h1>Импорт и экспорт</h1>
-  <div class="panel"><h3 style="margin-top:0">Загрузка товаров из Excel / CSV</h3>
-    <p class="note" style="font-size:14px">Сохраните таблицу Excel как «CSV (разделители — точка с запятой)». Первая строка — заголовки: <b>Название; OEM; Марка; Модель; Год с; Год по; Категория; Сторона; Состояние; Цена; Старая цена; ${CITIES.join("; ")}; Описание; Фото</b>. Категории — по-русски (Бамперы, Фары…), состояние — «Новый», «Б/у» или «Аналог». В колонку «Фото» можно вставить ссылки на картинки через пробел.</p>
-    <div class="bar"><button class="btn sm ghost" id="tpl">Скачать шаблон</button><select id="mode"><option value="upsert">Обновить по OEM (цены и остатки), новые — добавить</option><option value="add">Только добавить все строки</option><option value="replace">Заменить весь каталог</option></select></div>
-    <label class="drop" id="drop"><input type="file" accept=".csv,text/csv" hidden id="cf"><b>Выберите CSV-файл</b> или перетащите сюда</label>
-    <div id="prev"></div></div>
-  <div class="panel"><h3 style="margin-top:0">Экспорт</h3><p class="note" style="font-size:14px">Весь каталог в CSV — откроется в Excel.</p><button class="btn sm dark" id="exp">Скачать каталог (CSV)</button> <button class="btn sm ghost" id="seed2">Загрузить демо-товары</button></div>`;
-  $("#tpl").onclick = () => download("shablon-tovarov.csv", toCSV([["Название", "OEM", "Марка", "Модель", "Год с", "Год по", "Категория", "Сторона", "Состояние", "Цена", "Старая цена", ...CITIES, "Описание", "Фото"], ["Бампер передний Hyundai Tucson 2021-2024", "86511-N9000", "Hyundai", "Tucson", "2021", "2024", "Бамперы", "", "Новый", "245000", "", "2", "1", "0", "0", "1", "Оригинал, Корея", ""]]));
-  $("#exp").onclick = async () => { const d = await api("/export"); download("katalog.csv", toCSV([["ID", "Название", "OEM", "Марка", "Модель", "Год с", "Год по", "Категория", "Сторона", "Состояние", "Цена", "Старая цена", ...CITIES, "Описание", "Фото", "Статус"], ...d.map(p => [p.id, p.title, p.oem, p.brand, p.model, p.year_from, p.year_to, CAT[p.category], p.side, COND[p.condition]?.[0], p.price, p.old_price, ...CITIES.map(c => p.stock[c] || 0), p.description, p.images.filter(x => /^https?:/.test(x)).join(" "), p.status === "hidden" ? "Скрыт" : ""])])); };
-  $("#seed2").onclick = seedDemo;
+  <div class="pnl"><h3>Загрузка товаров из Excel / CSV</h3>
+    <p class="note" style="font-size:14px">В Excel: «Сохранить как» → «CSV (разделитель — точка с запятой)». Первая строка — заголовки: <b>${H.join("; ")}</b>.<br>Марка, модель, поколение и категория должны совпадать с названиями в справочниках. Качество — «Новый» или «Б/у». Колонки городов — количество в наличии. Строки с ошибками будут показаны до загрузки.</p>
+    <div class="bar"><button class="btn sm line-d" id="tpl">Скачать шаблон</button><select id="mode"><option value="upsert">Обновить цены и наличие по OEM, новые — добавить</option><option value="add">Только добавить все строки</option></select></div>
+    <label class="drop" id="drop"><input type="file" accept=".csv,text/csv" hidden id="cf"><b>Выберите CSV-файл</b> или перетащите сюда</label><div id="prev"></div></div>
+  <div class="pnl"><h3>Экспорт</h3><p class="note" style="font-size:14px">Весь каталог в CSV — открывается в Excel.</p><button class="btn sm" id="exp">Скачать каталог</button></div>`;
+  $("#tpl").onclick = () => download("shablon-tovarov.csv", toCSV([H, ["Капот Hyundai Tucson NX4", "66400-N9000", "Hyundai", "Tucson", "NX4", "", "", "Капоты", "Новый", "250000", ...own().map(() => ""), "Оригинал, Корея", "", "да"]]));
+  $("#exp").onclick = async () => { const d = await api("/export"); download("katalog.csv", toCSV([["ID", ...H, "Статус"], ...d.map(p => [p.id, p.title, p.oem, B(p.brand_id)?.name, Mo(p.model_id)?.name, G(p.generation_id)?.name, p.year_from, p.year_to, C(p.category_id)?.name, p.condition === "used" ? "Б/у" : "Новый", p.price, ...own().map(l => p.stock[l.id] || 0), p.description, p.images.filter(x => /^https?:/.test(x)).join(" "), p.compat_verified ? "да" : "", p.status === "hidden" ? "Скрыт" : ""])])); };
   const drop = $("#drop");
-  drop.ondragover = e => { e.preventDefault(); drop.style.borderColor = "var(--accent)"; };
+  drop.ondragover = e => { e.preventDefault(); drop.style.borderColor = "#000"; };
   drop.ondrop = e => { e.preventDefault(); handle(e.dataTransfer.files[0]); };
   $("#cf").onchange = e => handle(e.target.files[0]);
   async function handle(f) {
     if (!f) return;
     let text = await f.text(); if (text.includes("�")) text = new TextDecoder("windows-1251").decode(await f.arrayBuffer());
-    const items = rowsToProducts(parseCSV(text));
-    $("#prev").innerHTML = `<p style="margin:14px 0 8px"><b>Найдено товаров: ${items.length}</b></p><div class="tw" style="max-height:300px"><table class="t"><tr><th>Название</th><th>OEM</th><th>Модель</th><th>Категория</th><th>Состояние</th><th>Цена</th></tr>${items.slice(0, 30).map(p => `<tr><td>${esc(p.title)}</td><td>${esc(p.oem)}</td><td>${esc(p.brand)} ${esc(p.model)}</td><td>${CAT[p.category]}</td><td>${COND[p.condition][0]}</td><td>${money(p.price)}</td></tr>`).join("")}</table></div>${items.length > 30 ? `<p class="note">…и ещё ${items.length - 30}</p>` : ""}<button class="btn" id="go" style="margin-top:12px">Импортировать ${items.length}</button>`;
-    $("#go").onclick = async () => {
-      const mode = $("#mode").value;
-      if (mode === "replace" && !confirm("Удалить весь текущий каталог и загрузить новый?")) return;
+    const items = rowsToParts(parseCSV(text)), bad = items.filter(i => i.warn.length), good = items.filter(i => !i.warn.length);
+    $("#prev").innerHTML = `<p style="margin:16px 0 8px"><b>Строк: ${items.length}</b> · готово к загрузке: ${good.length}${bad.length ? ` · <span style="color:var(--err)">с ошибками: ${bad.length} (не будут загружены)</span>` : ""}</p>
+      ${bad.length ? `<div class="pnl" style="background:#fbf2f1;max-height:200px;overflow:auto">${bad.slice(0, 50).map(b => `<div>Строка ${b.line}: ${esc(b.title)} — проверьте: ${b.warn.map(esc).join(", ")}</div>`).join("")}</div>` : ""}
+      <div class="tw" style="max-height:300px"><table class="t"><tr><th>Название</th><th>OEM</th><th>Авто</th><th>Категория</th><th>Качество</th><th>Цена</th></tr>${good.slice(0, 30).map(p => `<tr><td>${esc(p.title)}</td><td class="mono">${esc(p.oem)}</td><td>${esc([B(p.brand_id)?.name, Mo(p.model_id)?.name, G(p.generation_id)?.name].filter(Boolean).join(" "))}</td><td>${esc(C(p.category_id)?.name || "—")}</td><td>${p.condition === "new" ? "Новый" : "Б/у"}</td><td>${p.price ? money(p.price) : "по запросу"}</td></tr>`).join("")}</table></div>
+      ${good.length ? `<button class="btn" id="go" style="margin-top:14px">Загрузить ${good.length}</button>` : ""}`;
+    $("#go")?.addEventListener("click", async () => {
       $("#go").disabled = true; let added = 0, updated = 0;
-      for (let i = 0; i < items.length; i += 400) {
-        $("#go").textContent = `Загрузка… ${Math.min(i + 400, items.length)} / ${items.length}`;
-        const r = await api("/import", { method: "POST", body: { rows: items.slice(i, i + 400), mode: i === 0 ? mode : mode === "replace" ? "add" : mode } });
-        added += r.added; updated += r.updated;
-      }
-      toast(`Готово: добавлено ${added}, обновлено ${updated}`); $("#go").textContent = `Готово: +${added}, обновлено ${updated}`;
-    };
+      for (let i = 0; i < good.length; i += 300) { $("#go").textContent = `Загрузка… ${Math.min(i + 300, good.length)} / ${good.length}`; const r = await api("/import", { method: "POST", body: { rows: good.slice(i, i + 300), mode: $("#mode").value } }); added += r.added; updated += r.updated; }
+      $("#go").textContent = `Готово: добавлено ${added}, обновлено ${updated}`; toast("Импорт завершён");
+    });
   }
+}
+
+// ---------- сотрудники ----------
+async function users(m) {
+  const list = await api("/users");
+  const RL = { admin: "Администратор — всё, кроме сотрудников", manager: "Менеджер продаж — заказы, заявки, цены и наличие", content: "Контент-менеджер — товары, фото, категории, модели" };
+  m.innerHTML = `<h1>Сотрудники</h1><p class="note" style="margin-top:-10px;margin-bottom:16px">Владелец входит с логином <b>owner</b> и паролем из Cloudflare (ADMIN_PASSWORD). Сотрудникам создайте отдельные учётные записи — их можно отключить в любой момент.</p>
+  <div class="pnl tw"><table class="t"><thead><tr><th>Логин</th><th>Имя</th><th>Роль</th><th>Новый пароль</th><th>Активен</th><th></th></tr></thead><tbody id="ub"></tbody></table></div>
+  <div class="pnl"><h3>Роли</h3>${Object.values(RL).map(x => `<div class="note" style="font-size:14px">• ${x}</div>`).join("")}</div>`;
+  const tr = (u = {}) => `<tr data-id="${u.id || ""}"><td><input data-k="login" value="${esc(u.login || "")}" placeholder="логин латиницей"></td><td><input data-k="name" value="${esc(u.name || "")}"></td>
+    <td><select data-k="role">${Object.entries(RL).map(([k, v]) => `<option value="${k}" ${k === u.role ? "selected" : ""}>${v.split(" —")[0]}</option>`).join("")}</select></td>
+    <td><input data-k="password" type="password" placeholder="${u.id ? "не менять" : "минимум 8 символов"}" autocomplete="new-password"></td><td>${u.id ? `<input type="checkbox" data-k="active" ${u.active ? "checked" : ""} style="width:auto">` : ""}</td>
+    <td style="white-space:nowrap"><button class="btn sm ${u.id ? "line-d" : ""}" data-save>${u.id ? "✓" : "Создать"}</button>${u.id ? ' <button class="btn sm line-d" data-del>×</button>' : ""}</td></tr>`;
+  $("#ub").innerHTML = list.map(tr).join("") + tr();
+  $$("[data-save]", m).forEach(b => b.onclick = async () => { const row = b.closest("tr"), d = rowData(row); if (!row.dataset.id) d.active = true; await api("/users" + (row.dataset.id ? "/" + row.dataset.id : ""), { method: row.dataset.id ? "PUT" : "POST", body: d }); toast("Сохранено"); users(m); });
+  $$("[data-del]", m).forEach(b => b.onclick = async () => { if (!confirm("Удалить сотрудника?")) return; await api("/users/" + b.closest("tr").dataset.id, { method: "DELETE" }); users(m); });
 }
 
 // ---------- настройки ----------
 async function settings(m) {
   const s = await api("/settings");
-  let cities; try { cities = JSON.parse(s.cities); } catch { cities = CITIES.map((n, i) => ({ name: n, addr: "", phone: "", main: i === 0 })); }
-  const F = (k, t, ph = "", type = "input") => `<div class="fld"><label>${t}</label>${type === "ta" ? `<textarea name="${k}" placeholder="${esc(ph)}">${esc(s[k] || "")}</textarea>` : `<input name="${k}" value="${esc(s[k] || "")}" placeholder="${esc(ph)}">`}</div>`;
+  const F = (k, t, ph = "", ta) => `<div class="fld"><label>${t}</label>${ta ? `<textarea name="${k}" placeholder="${esc(ph)}">${esc(s[k] || "")}</textarea>` : `<input name="${k}" value="${esc(s[k] || "")}" placeholder="${esc(ph)}">`}</div>`;
   m.innerHTML = `<h1>Настройки сайта</h1><form id="sf">
-  <div class="panel"><h3 style="margin-top:0">Магазин</h3>
-    <div class="g2">${F("shop_name", "Название магазина", "Auto Parts Store")}${F("shop_tagline", "Подпись под логотипом", "Магазин запчастей")}</div>
-    <div class="fld"><label>Логотип</label><div style="display:flex;gap:12px;align-items:center"><div id="lg" style="height:48px;min-width:48px;background:var(--bg);border-radius:10px;display:grid;place-items:center;padding:4px">${s.logo_url ? `<img src="${esc(imgUrl(s.logo_url))}" style="height:40px">` : '<small class="note">нет</small>'}</div><label class="btn sm ghost">Загрузить<input type="file" accept="image/*" hidden id="lf"></label><button type="button" class="btn sm ghost" id="lrm">Убрать</button><input type="hidden" name="logo_url" value="${esc(s.logo_url || "")}"></div></div>
-    <div class="g3">${F("phone", "Телефон", "+7 701 802 6661")}${F("whatsapp", "WhatsApp (только цифры)", "77018026661")}${F("instagram", "Instagram", "@shop")}</div></div>
-  <div class="panel"><h3 style="margin-top:0">Главная страница</h3>
-    ${F("hero_title", "Заголовок (можно &lt;em&gt;выделение&lt;/em&gt;)", "Запчасти <em>Hyundai</em> и <em>Kia</em> — оригинал из Кореи")}${F("hero_text", "Подзаголовок", "", "ta")}${F("delivery", "Доставка и оплата", "", "ta")}</div>
-  <div class="panel"><h3 style="margin-top:0">Склады</h3><div id="cl">${cities.map((c, i) => `<div class="g3" style="grid-template-columns:1fr 2fr 1fr auto;align-items:end;margin-bottom:8px" data-city><div class="fld" style="margin:0"><label>Город</label><input data-k="name" value="${esc(c.name)}"></div><div class="fld" style="margin:0"><label>Адрес</label><input data-k="addr" value="${esc(c.addr || "")}"></div><div class="fld" style="margin:0"><label>Телефон</label><input data-k="phone" value="${esc(c.phone || "")}"></div><label class="ck"><input type="radio" name="main" ${c.main ? "checked" : ""}>Центр.</label></div>`).join("")}</div></div>
+  <div class="pnl"><h3>Контакты</h3><div class="g3">${F("phone", "Телефон", "+7 701 802 6661")}${F("whatsapp", "WhatsApp (только цифры)", "77018026661")}${F("hours", "Часы работы", "Пн–Сб 9:00–19:00")}</div>
+    <div class="g3">${F("email", "E-mail")}${F("instagram", "Instagram", "@autopartsstore")}${F("telegram", "Telegram", "@username")}</div>
+    <p class="note">Пустое поле — на сайте не показывается. Телефон и WhatsApp без заполнения: +7 701 802 6661.</p></div>
+  <div class="pnl"><h3>Первый экран</h3>${F("hero_title", "Акцентная фраза (жирным перед описанием)", "Оригинал из Южной Кореи.")}${F("hero_text", "Описание", "Оригинальные запчасти Hyundai и Kia — новые и снятые с автомобилей…", true)}
+    <div class="fld"><label>Фоновое фото первого экрана (необязательно)</label><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div id="hi" style="width:160px;height:90px;border-radius:10px;background:#f0efec center/cover no-repeat;${s.hero_image ? `background-image:url('${esc(imgUrl(s.hero_image))}')` : ""}"></div><label class="btn sm line-d">Загрузить<input type="file" accept="image/*" hidden id="hf"></label><button type="button" class="btn sm line-d" id="hr">Убрать</button><input type="hidden" name="hero_image" value="${esc(s.hero_image || "")}"></div><span class="help">Лучше горизонтальное фото автомобиля или деталей, от 1600 px по ширине. Будет затемнено.</span></div></div>
   <button class="btn">Сохранить настройки</button></form>
-  <div class="panel" style="margin-top:16px"><h3 style="margin-top:0">Уведомления в Telegram</h3><p class="note" style="font-size:14px">Чтобы заказы и заявки приходили в Telegram, в Cloudflare → Pages → проект → Settings → Variables добавьте <b>TG_TOKEN</b> (токен бота от @BotFather) и <b>TG_CHAT</b> (ID чата или группы).</p></div>`;
-  $("#lf").onchange = async e => { const id = await upload(e.target.files[0]); $("[name=logo_url]").value = id; $("#lg").innerHTML = `<img src="${imgUrl(id)}" style="height:40px">`; };
-  $("#lrm").onclick = () => { $("[name=logo_url]").value = ""; $("#lg").innerHTML = '<small class="note">нет</small>'; };
-  $("#sf").onsubmit = async e => {
-    e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); delete d.main;
-    d.cities = JSON.stringify($$("[data-city]").map(r => ({ name: $("[data-k=name]", r).value, addr: $("[data-k=addr]", r).value, phone: $("[data-k=phone]", r).value, main: $("[type=radio]", r).checked })).filter(c => c.name));
-    await api("/settings", { method: "PUT", body: d }); toast("Настройки сохранены");
-  };
+  <div class="pnl" style="margin-top:16px"><h3>Уведомления в Telegram</h3><p class="note" style="font-size:14px">Чтобы заказы и заявки приходили в Telegram: Cloudflare → Workers & Pages → autopartsstore-kz → Settings → Variables and secrets → добавьте <b>TG_TOKEN</b> (токен бота от @BotFather) и <b>TG_CHAT</b> (ID чата или группы), затем переопубликуйте сайт.</p></div>`;
+  $("#hf").onchange = async e => { const id = (await api("/images", { method: "POST", body: await compress(e.target.files[0], 2200) })).id; $("[name=hero_image]").value = id; $("#hi").style.backgroundImage = `url('${imgUrl(id)}')`; };
+  $("#hr").onclick = () => { $("[name=hero_image]").value = ""; $("#hi").style.backgroundImage = ""; };
+  $("#sf").onsubmit = async e => { e.preventDefault(); await api("/settings", { method: "PUT", body: Object.fromEntries(new FormData(e.target)) }); toast("Настройки сохранены"); };
 }
 
-TOKEN ? shell() : login();
+TOKEN ? start() : login();
