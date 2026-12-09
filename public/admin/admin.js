@@ -126,13 +126,28 @@ async function parts(m) {
   load();
 }
 
+// Сжатие фото: через <img> (работает в Safari/iPhone и Яндекс Браузере на iOS), JPEG поддерживается везде
+let WEBP; const webpOk = () => WEBP ??= (() => { try { const c = document.createElement("canvas"); c.width = c.height = 2; return c.toDataURL("image/webp").startsWith("data:image/webp"); } catch { return false; } })();
+function loadImg(file) {
+  return new Promise((res, rej) => {
+    const u = URL.createObjectURL(file), im = new Image();
+    im.onload = () => { res(im); setTimeout(() => URL.revokeObjectURL(u), 1000); };
+    im.onerror = () => { URL.revokeObjectURL(u); rej(new Error("Не удалось открыть фото. Попробуйте другой файл (JPG или PNG).")); };
+    im.src = u;
+  });
+}
+const readAsDataURL = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error("Не удалось прочитать файл")); r.readAsDataURL(f); });
 async function compress(file, max = 1600) {
-  const img = await createImageBitmap(file);
-  const k = Math.min(1, max / Math.max(img.width, img.height));
-  const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-  let q = .84, url; do { url = c.toDataURL("image/webp", q); q -= .1; } while (url.length > 1.4e6 && q > .3);
-  if (!url.startsWith("data:image/webp")) url = c.toDataURL("image/jpeg", .85);
+  let im;
+  try { im = await loadImg(file); }
+  catch (e) { if (/^image\/(jpeg|png|webp)$/.test(file.type) && file.size < 1.4e6) return { data: await readAsDataURL(file), mime: file.type }; throw e; }
+  const w = im.naturalWidth || im.width, h = im.naturalHeight || im.height, k = Math.min(1, max / Math.max(w, h));
+  const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(im, 0, 0, c.width, c.height);
+  const type = webpOk() ? "image/webp" : "image/jpeg";
+  let q = .85, url; do { url = c.toDataURL(type, q); q -= .1; } while (url.length > 1.4e6 && q > .35);
+  c.width = c.height = 0; // освободить память (важно на iPhone)
+  if (!url || url.length < 100) throw new Error("Браузер не смог обработать фото");
   return { data: url, mime: url.slice(5, url.indexOf(";")) };
 }
 const upload = async f => (await api("/images", { method: "POST", body: await compress(f) })).id;
@@ -160,7 +175,7 @@ async function editPart(id, after) {
     <div class="g2"><div class="fld"><label>Цена, ₸ (0 — «цена по запросу»)</label><input name="price" type="number" min="0" value="${p.price || ""}"></div><div class="fld"><label>Статус</label><select name="status" ${ro ? "disabled" : ""}><option value="active">На сайте</option><option value="hidden" ${p.status === "hidden" ? "selected" : ""}>Скрыт</option></select></div></div>
     <div class="fld"><label>Наличие по собственным точкам, шт. (пусто — «под заказ»)</label><div class="g4">${own().map(l => `<div><small style="color:var(--muted);font-weight:600">${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</small><input type="number" min="0" data-stock="${l.id}" value="${p.stock?.[l.id] || ""}" style="border:1px solid var(--line);border-radius:10px;padding:10px;width:100%"></div>`).join("")}</div></div>
     <div class="${ro ? "ro" : ""}">
-    <div class="fld"><label>Фотографии (первое — главное; перетаскивайте для порядка)</label><div class="imgs" id="imgs"></div></div>
+    <div class="fld"><label>Фотографии (первое — главное; перетаскивайте для порядка)</label><div class="imgs" id="imgs"></div><span class="help" id="up-st"></span></div>
     <div class="fld"><label>Описание</label><textarea name="description" placeholder="Состояние, комплектность, особенности">${esc(p.description || "")}</textarea></div></div>
     <div class="foot"><button class="btn">Сохранить</button>${id && !ro ? `<button type="button" class="btn line-d" id="dup">Дублировать</button><span style="flex:1"></span><button type="button" class="btn line-d" id="del" style="color:var(--err)">Удалить</button>` : ""}</div>
   </form>`;
@@ -175,7 +190,16 @@ async function editPart(id, after) {
     $("#imgs", w).innerHTML = imgs.map((s, i) => `<div class="im" draggable="true" data-i="${i}"><img src="${esc(imgUrl(s))}"><button type="button" data-rm="${i}">×</button>${i ? "" : '<span class="first">Главное</span>'}</div>`).join("") + `<label class="up">+ Фото<input type="file" accept="image/*" multiple hidden id="fi"></label>`;
     $$("[data-rm]", w).forEach(b => b.onclick = () => { imgs.splice(+b.dataset.rm, 1); draw(); });
     $$(".im", w).forEach(el => { el.ondragstart = () => drag = +el.dataset.i; el.ondragover = e => e.preventDefault(); el.ondrop = () => { const [x] = imgs.splice(drag, 1); imgs.splice(+el.dataset.i, 0, x); draw(); }; });
-    $("#fi", w).onchange = async e => { const fs = [...e.target.files]; toast("Загрузка фото: " + fs.length); for (const f of fs) { try { imgs.push(await upload(f)); draw(); } catch { } } toast("Фото загружены"); };
+    $("#fi", w).onchange = async e => {
+      const fs = [...e.target.files]; if (!fs.length) return;
+      const st = $("#up-st", w); let ok = 0, fail = [];
+      for (const [i, f] of fs.entries()) {
+        st.className = "help"; st.textContent = `Загрузка фото ${i + 1} из ${fs.length}…`;
+        try { imgs.push(await upload(f)); ok++; draw(); } catch (er) { fail.push(er.message); }
+      }
+      const s2 = $("#up-st", w); s2.className = "help" + (fail.length ? " bad" : "");
+      s2.textContent = fail.length ? `Загружено ${ok} из ${fs.length}. Ошибка: ${fail[0]}` : `Загружено фото: ${ok}. Не забудьте нажать «Сохранить».`;
+    };
   };
   draw();
   const collect = () => { const f = $("#pf", w), d = Object.fromEntries(new FormData(f)); d.compat_verified = f.compat_verified.checked; d.stock = {}; $$("[data-stock]", w).forEach(i => d.stock[i.dataset.stock] = +i.value || 0); d.images = imgs; if (ro) d.status = p.status; return d; };
