@@ -150,7 +150,20 @@ async function compress(file, max = 1600) {
   if (!url || url.length < 100) throw new Error("Браузер не смог обработать фото");
   return { data: url, mime: url.slice(5, url.indexOf(";")) };
 }
-const upload = async f => (await api("/images", { method: "POST", body: await compress(f) })).id;
+// Отправка фото файлом (Blob), с одной повторной попыткой при сбое сети/сервера
+async function sendImg(d) {
+  const blob = await (await fetch(d.data)).blob();
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch("/api/admin/images", { method: "POST", headers: { "content-type": d.mime, authorization: "Bearer " + TOKEN }, body: blob });
+      const j = await r.json().catch(() => null);
+      if (r.ok && j?.id) return j.id;
+      if (i >= 1 || r.status < 500) throw new Error(j?.error || "Ошибка сервера " + r.status);
+    } catch (e) { if (i >= 1) throw e; }
+    await new Promise(r => setTimeout(r, 1200));
+  }
+}
+const upload = async f => sendImg(await compress(f));
 
 async function editPart(id, after) {
   const p = id ? await api("/parts/" + id) : { brand_id: R.brands[0]?.id, condition: "new", stock: {}, images: [], status: "active" };
@@ -419,7 +432,7 @@ async function settings(m) {
     <div class="fld"><label>Фоновое фото первого экрана (необязательно)</label><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div id="hi" style="width:160px;height:90px;border-radius:10px;background:#f0efec center/cover no-repeat;${s.hero_image ? `background-image:url('${esc(imgUrl(s.hero_image))}')` : ""}"></div><label class="btn sm line-d">Загрузить<input type="file" accept="image/*" hidden id="hf"></label><button type="button" class="btn sm line-d" id="hr">Убрать</button><input type="hidden" name="hero_image" value="${esc(s.hero_image || "")}"></div><span class="help">Лучше горизонтальное фото автомобиля или деталей, от 1600 px по ширине. Будет затемнено.</span></div></div>
   <button class="btn">Сохранить настройки</button></form>
   <div class="pnl" style="margin-top:16px"><h3>Уведомления в Telegram</h3><p class="note" style="font-size:14px">Чтобы заказы и заявки приходили в Telegram: Cloudflare → Workers & Pages → autopartsstore-kz → Settings → Variables and secrets → добавьте <b>TG_TOKEN</b> (токен бота от @BotFather) и <b>TG_CHAT</b> (ID чата или группы), затем переопубликуйте сайт.</p></div>`;
-  $("#hf").onchange = async e => { const id = (await api("/images", { method: "POST", body: await compress(e.target.files[0], 2200) })).id; $("[name=hero_image]").value = id; $("#hi").style.backgroundImage = `url('${imgUrl(id)}')`; };
+  $("#hf").onchange = async e => { const id = await sendImg(await compress(e.target.files[0], 2000)); $("[name=hero_image]").value = id; $("#hi").style.backgroundImage = `url('${imgUrl(id)}')`; };
   $("#hr").onclick = () => { $("[name=hero_image]").value = ""; $("#hi").style.backgroundImage = ""; };
   $("#sf").onsubmit = async e => { e.preventDefault(); await api("/settings", { method: "PUT", body: Object.fromEntries(new FormData(e.target)) }); toast("Настройки сохранены"); };
 }

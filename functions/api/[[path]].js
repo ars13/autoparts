@@ -221,6 +221,8 @@ export async function onRequest({ request, env, params, waitUntil }) {
   const db = env.DB;
   if (!db) return err("База данных не подключена (binding DB)", 503);
   try {
+    let mi;
+    if ((mi = path.match(/^\/img\/([\w-]+?)(?:\.(?:jpg|jpeg|png|webp))?$/)) && M === "GET") return await serveImg(env, db, mi[1], waitUntil);
     await init(db);
     let m;
     if (path === "/meta" && M === "GET") {
@@ -233,11 +235,6 @@ export async function onRequest({ request, env, params, waitUntil }) {
       if (!r) return err("Не найдено", 404);
       waitUntil(db.prepare("UPDATE parts SET views=views+1 WHERE id=?").bind(+m[1]).run());
       return json(partOut(r));
-    }
-    if ((m = path.match(/^\/img\/([\w-]+?)(?:\.(?:jpg|jpeg|png|webp))?$/)) && M === "GET") {
-      const r = await db.prepare("SELECT mime, data FROM images WHERE id=?").bind(m[1]).first();
-      if (!r) return new Response("not found", { status: 404 });
-      return new Response(new Uint8Array(r.data), { headers: { "content-type": r.mime || "image/webp", "cache-control": "public, max-age=31536000, immutable" } });
     }
     if ((m = path.match(/^\/feeds\/(avito\.xml|drom\.csv)$/)) && M === "GET") return await feed(db, m[1], url);
     if (path === "/orders" && M === "POST") {
@@ -283,13 +280,13 @@ export async function onRequest({ request, env, params, waitUntil }) {
       }
       const user = await auth(env, request, db);
       if (!user) return err("Нужно войти", 401);
-      return await admin(path, M, request, url, db, user);
+      return await admin(path, M, request, url, db, user, env);
     }
     return err("Не найдено", 404);
   } catch (e) { return err("Ошибка сервера: " + e.message, 500); }
 }
 
-async function admin(path, M, request, url, db, user) {
+async function admin(path, M, request, url, db, user, env) {
   const can = k => CAN[k].includes(user.role);
   const deny = () => err("Недостаточно прав для этого действия", 403);
   let m;
@@ -372,12 +369,14 @@ async function admin(path, M, request, url, db, user) {
   if (path === "/admin/export" && M === "GET") { if (!can("parts")) return deny(); return json((await db.prepare("SELECT * FROM parts ORDER BY id").all()).results.map(partOut)); }
   if (path === "/admin/images" && M === "POST") {
     if (!can("parts_edit") && !can("settings")) return deny();
-    const { data, mime } = await request.json();
-    if (!/^image\/(webp|jpeg|png)$/.test(mime || "")) return err("Поддерживаются только изображения JPG, PNG, WebP");
-    const bin = Uint8Array.from(atob(String(data).replace(/^data:[^,]+,/, "")), c => c.charCodeAt(0));
-    if (bin.length > 1.5 * 1024 * 1024) return err("Файл слишком большой (макс. 1.5 МБ после сжатия)");
+    // Фото приходит готовым файлом (без base64) — сервер не тратит процессорное время на перекодирование
+    const mime = (request.headers.get("content-type") || "").split(";")[0];
+    if (!/^image\/(webp|jpeg|png)$/.test(mime)) return err("Поддерживаются только изображения JPG, PNG, WebP");
+    const buf = await request.arrayBuffer();
+    if (buf.byteLength > 1.8 * 1024 * 1024) return err("Файл слишком большой (макс. 1.8 МБ после сжатия)");
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
-    await db.prepare("INSERT INTO images (id, mime, data) VALUES (?,?,?)").bind(id, mime, bin).run();
+    if (env.IMG) await env.IMG.put(id, buf, { metadata: { mime } });
+    else await db.prepare("INSERT INTO images (id, mime, data) VALUES (?,?,?)").bind(id, mime, new Uint8Array(buf)).run();
     return json({ ok: true, id });
   }
 
@@ -532,4 +531,19 @@ async function feed(db, file, url) {
     describe(p, S).replace(/\n/g, " ") + " " + link(p), p.qty_total > 0 ? p.qty_total : 1, feedPrice(p, S), p.qty_total > 0 ? "в наличии" : "под заказ", p.qty_total > 0 ? "" : (S.drom_days || ""),
     imgs(p).join(","), S.drom_supplier || "AUTO PARTS STORE", S.drom_inn || "", S.drom_address || ""].map(q).join(";"));
   return new Response("﻿" + [H.join(";"), ...lines].join("\r\n"), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": url.searchParams.get("dl") ? 'attachment; filename="drom-price.csv"' : "inline", "cache-control": "no-store" } });
+}
+
+// ---------- фото ----------
+// Хранилище: Workers KV (привязка IMG) — быстро и без нагрузки на процессор. Старые фото из D1 переносятся в KV при первом показе.
+async function serveImg(env, db, id, waitUntil) {
+  const head = mime => ({ "content-type": mime || "image/jpeg", "cache-control": "public, max-age=31536000, immutable" });
+  if (env.IMG) {
+    const r = await env.IMG.getWithMetadata(id, { type: "stream" });
+    if (r.value) return new Response(r.value, { headers: head(r.metadata?.mime) });
+  }
+  const row = await db.prepare("SELECT mime, data FROM images WHERE id=?").bind(id).first();
+  if (!row) return new Response("not found", { status: 404 });
+  const bytes = new Uint8Array(row.data);
+  if (env.IMG) waitUntil(env.IMG.put(id, bytes, { metadata: { mime: row.mime } }));
+  return new Response(bytes, { headers: head(row.mime) });
 }
