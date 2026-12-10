@@ -222,6 +222,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
   if (!db) return err("База данных не подключена (binding DB)", 503);
   try {
     let mi;
+    if (path === "/health" && M === "GET") return json({ ok: true, db: !!env.DB, photos: env.IMG ? "kv" : "d1" }, 200, { "cache-control": "no-store" });
     if ((mi = path.match(/^\/img\/([\w-]+?)(?:\.(?:jpg|jpeg|png|webp))?$/)) && M === "GET") return await serveImg(env, db, mi[1], waitUntil);
     await init(db);
     let m;
