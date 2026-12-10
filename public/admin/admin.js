@@ -41,7 +41,7 @@ async function start() {
 }
 
 // ---------- каркас ----------
-const NAV = [["dash", "Обзор", "parts"], ["parts", "Товары", "parts"], ["orders", "Заказы", "leads"], ["leads", "Заявки", "leads"], ["cars", "Марки и модели", "refs"], ["cats", "Категории", "refs"], ["locs", "Магазины и партнёры", "locations"], ["import", "Импорт / экспорт", "parts_edit"], ["market", "Авито и Дром", "settings"], ["users", "Сотрудники", "users"], ["settings", "Настройки сайта", "settings"]];
+const NAV = [["dash", "Обзор", "parts"], ["parts", "Товары", "parts"], ["orders", "Заказы", "leads"], ["leads", "Заявки", "leads"], ["chats", "Чаты Авито", "leads"], ["cars", "Марки и модели", "refs"], ["cats", "Категории", "refs"], ["locs", "Магазины и партнёры", "locations"], ["import", "Импорт / экспорт", "parts_edit"], ["market", "Авито и Дром", "settings"], ["users", "Сотрудники", "users"], ["settings", "Настройки сайта", "settings"]];
 function shell() {
   root.innerHTML = `<div class="mob-top"><button class="icon-btn" id="mb" style="border-color:#333"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 8h16M4 16h16"/></svg></button><b>Админ-панель</b></div>
   <div class="adm"><aside class="side" id="side"><div class="brand"><img src="/assets/logo-mark-white.png" style="width:30px"><b style="font-size:13px">AUTO PARTS STORE</b></div>
@@ -63,7 +63,7 @@ function nav() {
   let k = location.hash.slice(1) || first; if (!NAV.find(n => n[0] === k && CAN[n[2]])) k = first;
   $$("[data-nav]").forEach(a => a.classList.toggle("on", a.dataset.nav === k));
   $("#side").classList.remove("on");
-  ({ dash, parts, orders: m => leads(m, "orders"), leads: m => leads(m, "leads"), cars, cats, locs, import: imp, market, users, settings }[k])($("#main"));
+  ({ dash, parts, orders: m => leads(m, "orders"), leads: m => leads(m, "leads"), cars, cats, locs, import: imp, market, chats, users, settings }[k])($("#main"));
 }
 
 // ---------- обзор ----------
@@ -399,10 +399,74 @@ async function market(m) {
     <p class="note">Пустые поля — значения по умолчанию (показаны серым). Состояние выгружается как «Новое» / «Б/у», наличие — «В наличии» / «Под заказ».</p></div>
   <div class="pnl"><h3>Дром — данные поставщика</h3><div class="g4">${F("drom_supplier", "Поставщик", "AUTO PARTS STORE")}${F("drom_inn", "ИНН / БИН", "")}${F("drom_address", "Адрес склада", "Шымкент, …")}${F("drom_days", "Срок под заказ, дней", "14")}</div></div>
   <button class="btn">Сохранить настройки выгрузок</button> <button type="button" class="btn line-d" id="newkey">Сменить секретный ключ ссылок</button></form>`;
+  m.insertAdjacentHTML("beforeend", `<div class="pnl" style="margin-top:16px" id="api"><h3>Авито API — переписка и отчёты</h3><div id="api-body" class="note">Загрузка…</div></div><div class="pnl" id="rep"><h3>Отчёт автозагрузки Авито</h3><p class="note">Показывает, какие объявления Авито принял, а какие отклонил и почему. Работает после подключения API.</p><button type="button" class="btn sm line-d" id="rep-load">Загрузить последний отчёт</button><div id="rep-body"></div></div>`);
+  apiBlock(m);
+  $("#rep-load", m).onclick = () => loadReport(m);
   $$("[data-copy]", m).forEach(b => b.onclick = () => { const i = $("#" + b.dataset.copy, m); i.select(); navigator.clipboard?.writeText(i.value); toast("Ссылка скопирована"); });
   $("#mf", m).onsubmit = async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); $$("[data-ck]", m).forEach(c => d[c.dataset.ck] = c.checked ? "1" : "0"); await api("/settings", { method: "PUT", body: d }); toast("Сохранено"); market(m); };
   $("#newkey", m).onclick = async () => { if (!confirm("Старые ссылки перестанут работать — их нужно будет заменить в кабинетах Авито и Дрома. Продолжить?")) return; await api("/feeds/key", { method: "POST" }); market(m); };
 }
+
+async function apiBlock(m) {
+  const box = $("#api-body", m), st = await api("/avito/status");
+  if (st.connected) {
+    box.className = ""; box.innerHTML = `<p>✅ Подключён аккаунт <b>${esc(st.name)}</b> (ID ${esc(st.user_id)}, client_id ${esc(st.client_id)}).</p><div class="bar"><a class="btn sm" href="#chats">Открыть чаты</a><button type="button" class="btn sm line-d" id="api-off">Отключить</button></div>`;
+    $("#api-off", m).onclick = async () => { if (!confirm("Отключить аккаунт Авито?")) return; await api("/avito/disconnect", { method: "POST" }); apiBlock(m); };
+    return;
+  }
+  box.className = ""; box.innerHTML = `<ol class="note" style="font-size:13.5px;padding-left:18px"><li>Авито → «Для профессионалов» → Интеграции (avito.ru/professionals/api).</li><li>Получите <b>client_id</b> и <b>client_secret</b> приложения с доступом к «Мессенджеру» и «Автозагрузке».</li><li>Вставьте их сюда и нажмите «Подключить». Секрет хранится в зашифрованном виде и больше не показывается.</li></ol>
+    <div class="g3"><div class="fld"><label>client_id</label><input id="av-id" autocomplete="off"></div><div class="fld"><label>client_secret</label><input id="av-sec" type="password" autocomplete="new-password"></div><div class="fld"><label>&nbsp;</label><button type="button" class="btn" id="av-go">Подключить</button></div></div>`;
+  $("#av-go", m).onclick = async () => { const b = $("#av-go", m); b.disabled = true; try { const r = await api("/avito/connect", { method: "POST", body: { client_id: $("#av-id", m).value.trim(), client_secret: $("#av-sec", m).value.trim() } }); toast("Подключён: " + (r.name || r.user_id)); apiBlock(m); } catch { b.disabled = false; } };
+}
+const ST_RU = { success: "опубликовано", problem: "с замечаниями", error: "ошибка", not_publish: "не опубликовано", duplicate: "дубль", stopped: "остановлено" };
+async function loadReport(m) {
+  const box = $("#rep-body", m); box.innerHTML = '<p class="note">Загрузка…</p>';
+  try {
+    const d = await api("/avito/report");
+    if (!d.report) { box.innerHTML = '<p class="note">Отчётов пока нет — Авито ещё не забирал фид.</p>'; return; }
+    const r = d.report;
+    box.innerHTML = `<p>Отчёт №${esc(r.id)} · ${esc(r.status || "")} · ${esc((r.finished_at || r.started_at || "").replace("T", " ").slice(0, 16))}${r.section_stats ? `<br><span class="note">${esc(JSON.stringify(r.section_stats).slice(0, 300))}</span>` : ""}</p>
+      ${d.bad.length ? `<div class="tw"><table class="t"><tr><th>Товар</th><th>Статус</th><th>Причина</th><th></th></tr>${d.bad.map(b => `<tr><td>${b.part_id ? `<span class="lnk" data-edit="${b.part_id}">${esc(b.ad_id)}</span>` : esc(b.ad_id || "—")}</td><td>${esc(ST_RU[b.status] || b.status)}</td><td>${esc([b.detail, ...b.errors].filter(Boolean).join("; ") || "—")}</td><td>${b.url ? `<a class="lnk" href="${esc(b.url)}" target="_blank">Авито ↗</a>` : ""}</td></tr>`).join("")}</table></div>` : '<p>✅ Ошибок нет — все объявления приняты.</p>'}`;
+    $$("[data-edit]", box).forEach(b => b.onclick = () => editPart(+b.dataset.edit));
+  } catch (e) { box.innerHTML = `<p class="note" style="color:var(--err)">${esc(e.message)}</p>`; }
+}
+
+// ---------- чаты Авито ----------
+let CHAT_T;
+async function chats(m, sel) {
+  clearInterval(CHAT_T);
+  const st = await api("/avito/status");
+  if (!st.connected) { m.innerHTML = `<h1>Чаты Авито</h1><div class="pnl"><p>Аккаунт Авито не подключён.</p>${CAN.settings ? '<a class="btn sm" href="#market">Подключить в «Авито и Дром»</a>' : '<p class="note">Попросите владельца или администратора подключить API Авито.</p>'}</div>`; return; }
+  m.innerHTML = `<h1>Чаты Авито <span class="sp"></span><span class="note" style="font-size:13px;font-weight:600">${esc(st.name)}</span><button class="btn sm line-d" id="ch-r">Обновить</button></h1>
+    <div class="chatwrap"><div class="pnl chatlist" id="cl"><p class="note">Загрузка…</p></div><div class="pnl chatview" id="cv"><p class="note">Выберите чат слева</p></div></div>`;
+  let cur = sel || null;
+  const list = async () => {
+    try {
+      const d = await api("/avito/chats");
+      $("#cl", m).innerHTML = d.chats.map(c => `<div class="ci2 ${c.id === cur ? "on" : ""}" data-c="${esc(c.id)}">${c.image ? `<img src="${esc(c.image)}" alt="">` : '<span class="noimg"></span>'}<div><b>${esc(c.user)}</b>${c.unread ? '<i class="dot"></i>' : ""}<small>${esc(c.title)}</small><span>${c.last_out ? "Вы: " : ""}${esc(c.last)}</span></div><time>${fmtT(c.updated)}</time></div>`).join("") || '<p class="note">Чатов пока нет</p>';
+      $$("[data-c]", m).forEach(x => x.onclick = () => { cur = x.dataset.c; $$("[data-c]", m).forEach(y => y.classList.toggle("on", y === x)); x.querySelector(".dot")?.remove(); open(cur); });
+      const n = d.chats.filter(c => c.unread).length, el = $("#n-chats"); if (el) { el.textContent = n; el.classList.toggle("hide", !n); }
+    } catch (e) { $("#cl", m).innerHTML = `<p class="note" style="color:var(--err)">${esc(e.message)}</p>`; }
+  };
+  const open = async id => {
+    const v = $("#cv", m); v.innerHTML = '<p class="note">Загрузка…</p>'; m.querySelector(".chatwrap").classList.add("open");
+    try {
+      const d = await api("/avito/chats/" + encodeURIComponent(id));
+      v.innerHTML = `<div class="chd"><button class="btn sm line-d back">←</button><div><b>${esc(d.item.title || "Чат")}</b><small>${esc(d.item.price)}</small></div>${d.item.url ? `<a class="lnk" href="${esc(d.item.url)}" target="_blank">Объявление ↗</a>` : ""}</div>
+        <div class="msgs" id="msgs">${d.messages.map(x => `<div class="msg ${x.out ? "out" : ""}">${x.image ? `<a href="${esc(x.image)}" target="_blank"><img src="${esc(x.image)}" alt=""></a>` : ""}<div>${esc(x.text).replace(/\n/g, "<br>")}</div><time>${fmtT(x.created)}</time></div>`).join("") || '<p class="note">Сообщений нет</p>'}</div>
+        <form class="send" id="sf2"><textarea id="tx" placeholder="Сообщение покупателю…" rows="2" maxlength="1000"></textarea><div class="bar" style="margin:6px 0 0"><button type="button" class="btn sm line-d" id="ins">+ Товар из каталога</button><span style="flex:1"></span><button class="btn sm">Отправить</button></div></form>`;
+      const ms = $("#msgs", v); ms.scrollTop = ms.scrollHeight;
+      $(".back", v).onclick = () => m.querySelector(".chatwrap").classList.remove("open");
+      $("#sf2", v).onsubmit = async e => { e.preventDefault(); const t = $("#tx", v).value.trim(); if (!t) return; e.submitter && (e.submitter.disabled = true); try { await api(`/avito/chats/${encodeURIComponent(id)}/send`, { method: "POST", body: { text: t } }); open(id); list(); } catch { e.submitter && (e.submitter.disabled = false); } };
+      $("#tx", v).onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("#sf2", v).requestSubmit(); };
+      $("#ins", v).onclick = async () => { const q = prompt("Название или OEM детали:"); if (!q) return; const r = await api("/parts?per=5&q=" + encodeURIComponent(q)); if (!r.items.length) return toast("Ничего не найдено"); const p = r.items[0]; $("#tx", v).value += (($("#tx", v).value ? "\n" : "") + `${p.title}${p.oem ? ", OEM " + p.oem : ""}${p.price ? " — " + money(p.price) : ""}${p.qty_total ? ", в наличии" : ", под заказ"}\n${location.origin}/p/${p.id}-${p.slug}`); };
+    } catch (e) { v.innerHTML = `<p class="note" style="color:var(--err)">${esc(e.message)}</p>`; }
+  };
+  $("#ch-r", m).onclick = () => { list(); if (cur) open(cur); };
+  await list(); if (cur) open(cur);
+  CHAT_T = setInterval(() => { if (location.hash === "#chats" && !document.hidden) list(); else if (location.hash !== "#chats") clearInterval(CHAT_T); }, 45000);
+}
+function fmtT(t) { if (!t) return ""; const d = new Date(+t > 1e12 ? +t : +t * 1000); if (isNaN(d)) return ""; const now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }); }
 
 // ---------- сотрудники ----------
 async function users(m) {

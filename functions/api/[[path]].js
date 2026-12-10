@@ -228,7 +228,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     let m;
     if (path === "/meta" && M === "GET") {
       const [r, s, c] = await Promise.all([refs(db), db.prepare("SELECT key, value FROM settings").all(), db.prepare("SELECT category_id c, model_id m, COUNT(*) n FROM parts WHERE status='active' GROUP BY category_id, model_id").all()]);
-      return json({ ...r, settings: Object.fromEntries(s.results.filter(x => !/^(feed_|avito_|drom_|mig_)/.test(x.key)).map(x => [x.key, x.value])), counts: c.results }, 200, { "cache-control": "public, max-age=30" });
+      return json({ ...r, settings: Object.fromEntries(s.results.filter(x => !/^(feed_|avito_|drom_|mig_|api_)/.test(x.key)).map(x => [x.key, x.value])), counts: c.results }, 200, { "cache-control": "public, max-age=30" });
     }
     if (path === "/parts" && M === "GET") return json(await listParts(db, url.searchParams, false));
     if ((m = path.match(/^\/parts\/(\d+)$/)) && M === "GET") {
@@ -428,13 +428,16 @@ async function admin(path, M, request, url, db, user, env) {
     }
   }
 
+  // Авито API: подключение, переписка, отчёт автозагрузки
+  if (path.startsWith("/admin/avito")) return await avitoAdmin(path, M, request, url, db, env, can, deny);
+
   // настройки
   if (path === "/admin/settings") {
-    if (M === "GET") return json(Object.fromEntries((await db.prepare("SELECT key, value FROM settings").all()).results.map(r => [r.key, r.value])));
+    if (M === "GET") return json(Object.fromEntries((await db.prepare("SELECT key, value FROM settings WHERE key NOT LIKE 'api_%'").all()).results.map(r => [r.key, r.value])));
     if (M === "PUT") {
       if (!can("settings")) return deny();
       const b = await request.json();
-      await db.batch(Object.entries(b).slice(0, 60).map(([k, v]) => db.prepare("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(clean(k, 50), String(v ?? "").slice(0, 5000))));
+      await db.batch(Object.entries(b).filter(([k]) => !k.startsWith("api_")).slice(0, 60).map(([k, v]) => db.prepare("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(clean(k, 50), String(v ?? "").slice(0, 5000))));
       return json({ ok: true });
     }
   }
@@ -547,4 +550,88 @@ async function serveImg(env, db, id, waitUntil) {
   const bytes = new Uint8Array(row.data);
   if (env.IMG) waitUntil(env.IMG.put(id, bytes, { metadata: { mime: row.mime } }));
   return new Response(bytes, { headers: head(row.mime) });
+}
+
+// ---------- Авито API ----------
+// Официальный API Авито для бизнеса: токен по client_id/client_secret, мессенджер, отчёты автозагрузки.
+const AV = "https://api.avito.ru";
+async function aesKey(env) { const h = await crypto.subtle.digest("SHA-256", enc.encode(env.ADMIN_PASSWORD + ":avito-api")); return crypto.subtle.importKey("raw", h, "AES-GCM", false, ["encrypt", "decrypt"]); }
+const toB64 = u8 => btoa(String.fromCharCode(...u8));
+const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function seal(env, text) { const iv = crypto.getRandomValues(new Uint8Array(12)); const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(env), enc.encode(text))); return toB64(iv) + "." + toB64(ct); }
+async function unseal(env, v) { const [iv, ct] = String(v || "").split("."); return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(iv) }, await aesKey(env), fromB64(ct))); }
+async function apiSettings(db) { return Object.fromEntries((await db.prepare("SELECT key, value FROM settings WHERE key LIKE 'api_avito_%'").all()).results.map(r => [r.key, r.value])); }
+const setKV = (db, o) => db.batch(Object.entries(o).map(([k, v]) => db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)").bind(k, String(v ?? ""))));
+async function avitoToken(env, id, secret) {
+  const r = await fetch(AV + "/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "client_credentials", client_id: id, client_secret: secret }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.access_token) throw new Error("Авито не выдал доступ: проверьте client_id и client_secret" + (d.error_description ? ` (${d.error_description})` : ""));
+  return d;
+}
+async function avitoCall(db, env, method, path, body, retry = true) {
+  const S = await apiSettings(db);
+  if (!S.api_avito_client_id) throw new Error("Аккаунт Авито не подключён");
+  let tok = S.api_avito_token;
+  if (!tok || +S.api_avito_token_exp < Date.now() + 60000) {
+    const d = await avitoToken(env, S.api_avito_client_id, await unseal(env, S.api_avito_secret));
+    tok = d.access_token; await setKV(db, { api_avito_token: tok, api_avito_token_exp: Date.now() + (d.expires_in || 3600) * 1000 });
+  }
+  const r = await fetch(AV + path.replace("{user_id}", S.api_avito_user_id), { method, headers: { authorization: "Bearer " + tok, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401 && retry) { await setKV(db, { api_avito_token: "" }); return avitoCall(db, env, method, path, body, false); }
+  const d = await r.json().catch(() => null);
+  if (r.status === 402 || r.status === 403) throw new Error("Авито не даёт доступ к этому разделу API (код " + r.status + "). Проверьте, что у приложения включён доступ к «Мессенджеру»/«Автозагрузке» и тариф это позволяет.");
+  if (!r.ok) throw new Error("Авито ответил ошибкой " + r.status + (d?.error?.message ? ": " + d.error.message : d?.message ? ": " + d.message : ""));
+  return d;
+}
+const msgText = m => m?.content?.text || (m?.type === "image" || m?.content?.image ? "📷 Фото" : m?.content?.item ? "📦 Объявление: " + (m.content.item.title || "") : m?.content?.link ? m.content.link.text || m.content.link.url : m?.type === "voice" ? "🎤 Голосовое — откройте чат в Авито" : m?.type === "system" ? (m?.content?.flow_id ? "Системное сообщение" : m?.content?.text || "Системное сообщение") : m?.type === "call" ? "📞 Звонок" : "Сообщение");
+const msgImg = m => { const s = m?.content?.image?.sizes; return s ? s["640x480"] || s["1280x960"] || Object.values(s)[0] : null; };
+async function avitoAdmin(path, M, request, url, db, env, can, deny) {
+  let m;
+  try {
+    if (path === "/admin/avito/status") { const S = await apiSettings(db); return json({ connected: !!S.api_avito_client_id, name: S.api_avito_name || "", user_id: S.api_avito_user_id || "", client_id: S.api_avito_client_id ? S.api_avito_client_id.slice(0, 6) + "…" : "" }); }
+    if (path === "/admin/avito/connect" && M === "POST") {
+      if (!can("settings")) return deny();
+      const b = await request.json(); const id = clean(b.client_id, 200), sec = clean(b.client_secret, 300);
+      if (!id || !sec) return err("Укажите client_id и client_secret");
+      const t = await avitoToken(env, id, sec);
+      const me = await (await fetch(AV + "/core/v1/accounts/self", { headers: { authorization: "Bearer " + t.access_token } })).json().catch(() => ({}));
+      if (!me.id) return err("Токен получен, но не удалось узнать аккаунт Авито");
+      await setKV(db, { api_avito_client_id: id, api_avito_secret: await seal(env, sec), api_avito_user_id: me.id, api_avito_name: me.name || me.email || String(me.id), api_avito_token: t.access_token, api_avito_token_exp: Date.now() + (t.expires_in || 3600) * 1000 });
+      return json({ ok: true, name: me.name || me.email, user_id: me.id });
+    }
+    if (path === "/admin/avito/disconnect" && M === "POST") { if (!can("settings")) return deny(); await db.prepare("DELETE FROM settings WHERE key LIKE 'api_avito_%'").run(); return json({ ok: true }); }
+
+    if (!can("leads") && !can("settings")) return deny();
+    if (path === "/admin/avito/chats" && M === "GET") {
+      const off = Math.max(0, +url.searchParams.get("offset") || 0), S = await apiSettings(db), me = +S.api_avito_user_id;
+      const [all, unread] = await Promise.all([avitoCall(db, env, "GET", `/messenger/v2/accounts/{user_id}/chats?limit=50&offset=${off}`), avitoCall(db, env, "GET", `/messenger/v2/accounts/{user_id}/chats?limit=100&unread_only=true`).catch(() => ({ chats: [] }))]);
+      const un = new Set((unread.chats || []).map(c => c.id));
+      return json({ chats: (all.chats || []).map(c => { const v = c.context?.value || {}, u = (c.users || []).find(x => +x.id !== me) || {}; return { id: c.id, title: v.title || "", item_url: v.url || "", price: v.price_string || "", item_id: v.id || null, image: v.images?.main?.["140x105"] || null, user: u.name || "Покупатель", avatar: u.public_user_profile?.avatar?.default || null, last: msgText(c.last_message), last_out: c.last_message?.direction === "out", updated: c.updated || c.last_message?.created || c.created, unread: un.has(c.id) }; }), more: (all.chats || []).length === 50 });
+    }
+    if ((m = path.match(/^\/admin\/avito\/chats\/([\w~:-]+)$/)) && M === "GET") {
+      const id = encodeURIComponent(m[1]);
+      const [d, chat] = await Promise.all([avitoCall(db, env, "GET", `/messenger/v3/accounts/{user_id}/chats/${id}/messages/?limit=100`), avitoCall(db, env, "GET", `/messenger/v2/accounts/{user_id}/chats/${id}`).catch(() => null)]);
+      avitoCall(db, env, "POST", `/messenger/v1/accounts/{user_id}/chats/${id}/read`).catch(() => { });
+      const list = Array.isArray(d) ? d : d?.messages || [];
+      const v = chat?.context?.value || {};
+      return json({ item: { title: v.title || "", url: v.url || "", price: v.price_string || "" }, messages: list.map(x => ({ id: x.id, out: x.direction === "out", text: msgText(x), image: msgImg(x), created: x.created, read: x.is_read ?? x.isRead })).sort((a, b) => a.created - b.created) });
+    }
+    if ((m = path.match(/^\/admin\/avito\/chats\/([\w~:-]+)\/send$/)) && M === "POST") {
+      const b = await request.json(), text = clean(b.text, 1000);
+      if (!text) return err("Пустое сообщение");
+      await avitoCall(db, env, "POST", `/messenger/v1/accounts/{user_id}/chats/${encodeURIComponent(m[1])}/messages`, { type: "text", message: { text } });
+      return json({ ok: true });
+    }
+    if (path === "/admin/avito/report" && M === "GET") {
+      let rep = null;
+      for (const p of ["/autoload/v3/reports/last_completed_report", "/autoload/v2/reports/last_completed_report"]) { try { rep = await avitoCall(db, env, "GET", p); break; } catch (e) { if (!/404/.test(e.message)) throw e; } }
+      if (!rep) return json({ report: null });
+      const rid = rep.report_id || rep.id;
+      let items = [];
+      for (const p of [`/autoload/v2/reports/${rid}/items?per_page=200&page=1&sections=error,problem,not_publish`, `/autoload/v2/reports/${rid}/items?per_page=200&page=1`]) { try { const d = await avitoCall(db, env, "GET", p); items = d.items || d.ads || []; break; } catch (e) { if (!/40[04]/.test(e.message)) throw e; } }
+      const bad = items.filter(i => i.status && i.status !== "success").slice(0, 200).map(i => ({ ad_id: i.ad_id, avito_id: i.avito_id, url: i.url || (i.avito_id ? `https://www.avito.ru/${i.avito_id}` : ""), status: i.status, detail: i.status_detail || "", errors: (i.messages || i.errors || []).map(e => e.description || e.title || e.message || String(e.code || "")).filter(Boolean), part_id: /^APS-(\d+)$/.test(i.ad_id || "") ? +i.ad_id.slice(4) : null }));
+      return json({ report: { id: rid, status: rep.status, started_at: rep.started_at, finished_at: rep.finished_at, section_stats: rep.section_stats || rep.sections || null, listing_fees: rep.listing_fees || null }, total: items.length, bad });
+    }
+    return err("Не найдено", 404);
+  } catch (e) { return err(e.message, 502); }
 }
