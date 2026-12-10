@@ -41,7 +41,7 @@ async function start() {
 }
 
 // ---------- каркас ----------
-const NAV = [["dash", "Обзор", "parts"], ["parts", "Товары", "parts"], ["orders", "Заказы", "leads"], ["leads", "Заявки", "leads"], ["cars", "Марки и модели", "refs"], ["cats", "Категории", "refs"], ["locs", "Магазины и партнёры", "locations"], ["import", "Импорт / экспорт", "parts_edit"], ["users", "Сотрудники", "users"], ["settings", "Настройки сайта", "settings"]];
+const NAV = [["dash", "Обзор", "parts"], ["parts", "Товары", "parts"], ["orders", "Заказы", "leads"], ["leads", "Заявки", "leads"], ["cars", "Марки и модели", "refs"], ["cats", "Категории", "refs"], ["locs", "Магазины и партнёры", "locations"], ["import", "Импорт / экспорт", "parts_edit"], ["market", "Авито и Дром", "settings"], ["users", "Сотрудники", "users"], ["settings", "Настройки сайта", "settings"]];
 function shell() {
   root.innerHTML = `<div class="mob-top"><button class="icon-btn" id="mb" style="border-color:#333"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 8h16M4 16h16"/></svg></button><b>Админ-панель</b></div>
   <div class="adm"><aside class="side" id="side"><div class="brand"><img src="/assets/logo-mark-white.png" style="width:30px"><b style="font-size:13px">AUTO PARTS STORE</b></div>
@@ -63,7 +63,7 @@ function nav() {
   let k = location.hash.slice(1) || first; if (!NAV.find(n => n[0] === k && CAN[n[2]])) k = first;
   $$("[data-nav]").forEach(a => a.classList.toggle("on", a.dataset.nav === k));
   $("#side").classList.remove("on");
-  ({ dash, parts, orders: m => leads(m, "orders"), leads: m => leads(m, "leads"), cars, cats, locs, import: imp, users, settings }[k])($("#main"));
+  ({ dash, parts, orders: m => leads(m, "orders"), leads: m => leads(m, "leads"), cars, cats, locs, import: imp, market, users, settings }[k])($("#main"));
 }
 
 // ---------- обзор ----------
@@ -144,7 +144,7 @@ async function compress(file, max = 1600) {
   const w = im.naturalWidth || im.width, h = im.naturalHeight || im.height, k = Math.min(1, max / Math.max(w, h));
   const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
   const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(im, 0, 0, c.width, c.height);
-  const type = webpOk() ? "image/webp" : "image/jpeg";
+  const type = "image/jpeg"; // JPEG принимают Авито, Дром и все браузеры
   let q = .85, url; do { url = c.toDataURL(type, q); q -= .1; } while (url.length > 1.4e6 && q > .35);
   c.width = c.height = 0; // освободить память (важно на iPhone)
   if (!url || url.length < 100) throw new Error("Браузер не смог обработать фото");
@@ -172,6 +172,12 @@ async function editPart(id, after) {
       <span class="help">Без галочки покупатель увидит предупреждение «Совместимость не подтверждена — уточните по VIN».</span>
       <input name="compat_note" value="${esc(p.compat_note || "")}" placeholder="Примечание: например, только для 2.0 MPI, без омывателя фар" style="margin-top:6px"></div>
     </div>
+    <div class="g4"><div class="fld"><label>Сторона Л/П</label><select name="lr"><option value="">—</option><option value="L" ${p.lr === "L" ? "selected" : ""}>Левая</option><option value="R" ${p.lr === "R" ? "selected" : ""}>Правая</option></select></div>
+      <div class="fld"><label>Перед/зад</label><select name="fr"><option value="">—</option><option value="F" ${p.fr === "F" ? "selected" : ""}>Передняя</option><option value="R" ${p.fr === "R" ? "selected" : ""}>Задняя</option></select></div>
+      <div class="fld"><label>Верх/низ</label><select name="ud"><option value="">—</option><option value="U" ${p.ud === "U" ? "selected" : ""}>Верхняя</option><option value="D" ${p.ud === "D" ? "selected" : ""}>Нижняя</option></select></div>
+      <div class="fld"><label>Цвет</label><input name="color" value="${esc(p.color || "")}"></div></div>
+    <div class="fld"><label>Номера замен (другие оригинальные OEM этой же детали, через запятую)</label><input name="cross_oem" class="mono" value="${esc(p.cross_oem || "")}"></div>
+    <div class="fld" style="display:flex;gap:18px;flex-wrap:wrap;flex-direction:row"><label class="ck"><input type="checkbox" name="export_avito" ${p.export_avito === 0 ? "" : "checked"}>Выгружать на Авито</label><label class="ck"><input type="checkbox" name="export_drom" ${p.export_drom === 0 ? "" : "checked"}>Выгружать на Дром</label></div>
     <div class="g2"><div class="fld"><label>Цена, ₸ (0 — «цена по запросу»)</label><input name="price" type="number" min="0" value="${p.price || ""}"></div><div class="fld"><label>Статус</label><select name="status" ${ro ? "disabled" : ""}><option value="active">На сайте</option><option value="hidden" ${p.status === "hidden" ? "selected" : ""}>Скрыт</option></select></div></div>
     <div class="fld"><label>Наличие по собственным точкам, шт. (пусто — «под заказ»)</label><div class="g4">${own().map(l => `<div><small style="color:var(--muted);font-weight:600">${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</small><input type="number" min="0" data-stock="${l.id}" value="${p.stock?.[l.id] || ""}" style="border:1px solid var(--line);border-radius:10px;padding:10px;width:100%"></div>`).join("")}</div></div>
     <div class="${ro ? "ro" : ""}">
@@ -202,7 +208,7 @@ async function editPart(id, after) {
     };
   };
   draw();
-  const collect = () => { const f = $("#pf", w), d = Object.fromEntries(new FormData(f)); d.compat_verified = f.compat_verified.checked; d.stock = {}; $$("[data-stock]", w).forEach(i => d.stock[i.dataset.stock] = +i.value || 0); d.images = imgs; if (ro) d.status = p.status; return d; };
+  const collect = () => { const f = $("#pf", w), d = Object.fromEntries(new FormData(f)); d.compat_verified = f.compat_verified.checked; d.export_avito = f.export_avito.checked; d.export_drom = f.export_drom.checked; d.stock = {}; $$("[data-stock]", w).forEach(i => d.stock[i.dataset.stock] = +i.value || 0); d.images = imgs; if (ro) d.status = p.status; return d; };
   $("#pf", w).onsubmit = async e => { e.preventDefault(); const d = collect(); if (id) await api("/parts/" + id, { method: "PUT", body: d }); else await api("/parts", { method: "POST", body: d }); toast("Сохранено"); close(); after ? after() : nav(); };
   $("#dup", w)?.addEventListener("click", async () => { const d = collect(); d.images = []; d.title += " (копия)"; const r = await api("/parts", { method: "POST", body: d }); toast("Создана копия"); close(); editPart(r.id, after); });
   $("#del", w)?.addEventListener("click", async () => { if (!confirm("Удалить товар без возможности восстановления?")) return; await api("/parts/" + id, { method: "DELETE" }); toast("Удалено"); close(); after ? after() : nav(); });
@@ -296,14 +302,14 @@ function parseCSV(text) {
   return rows.filter(r => r.some(c => c.trim()));
 }
 const lc = s => String(s || "").trim().toLowerCase().replace(/ё/g, "е");
-const HEAD = { "название": "title", "наименование": "title", "oem": "oem", "артикул": "oem", "oem-артикул": "oem", "марка": "brand", "модель": "model", "поколение": "gen", "год с": "year_from", "год по": "year_to", "категория": "cat", "подкатегория": "cat", "качество": "cond", "состояние": "cond", "цена": "price", "описание": "description", "фото": "images", "совместимость подтверждена": "verified", "статус": "status" };
+const HEAD = { "название": "title", "наименование": "title", "oem": "oem", "артикул": "oem", "oem-артикул": "oem", "марка": "brand", "модель": "model", "поколение": "gen", "год с": "year_from", "год по": "year_to", "категория": "cat", "подкатегория": "cat", "качество": "cond", "состояние": "cond", "цена": "price", "описание": "description", "фото": "images", "совместимость подтверждена": "verified", "статус": "status", "номера замен": "cross_oem", "цвет": "color" };
 function rowsToParts(rows) {
   const locByCity = Object.fromEntries(own().map(l => [lc(l.city), l.id]));
   const head = rows[0].map(h => { const k = lc(h).replace(/^﻿/, ""); return HEAD[k] || (locByCity[k] ? "loc:" + locByCity[k] : k); });
   return rows.slice(1).map((r, n) => {
     const o = { stock: {}, warn: [] }, raw = {};
     head.forEach((h, i) => { const v = (r[i] || "").trim(); if (h.startsWith("loc:")) o.stock[h.slice(4)] = +v || 0; else raw[h] = v; });
-    o.title = raw.title; o.oem = raw.oem || ""; o.description = raw.description || "";
+    o.title = raw.title; o.oem = raw.oem || ""; o.description = raw.description || ""; o.cross_oem = raw.cross_oem || ""; o.color = raw.color || "";
     const b = R.brands.find(x => lc(x.name) === lc(raw.brand)); if (raw.brand && !b) o.warn.push(`марка «${raw.brand}»`); o.brand_id = b?.id;
     const mm = R.models.find(x => x.brand_id == b?.id && (lc(x.name) === lc(raw.model) || lc(x.name).split(" / ").includes(lc(raw.model)))); if (raw.model && !mm) o.warn.push(`модель «${raw.model}»`); o.model_id = mm?.id;
     const g = R.generations.find(x => x.model_id == mm?.id && lc(x.name).startsWith(lc(raw.gen))); if (raw.gen && !g) o.warn.push(`поколение «${raw.gen}»`); o.generation_id = raw.gen ? g?.id : null;
@@ -349,6 +355,40 @@ async function imp(m) {
       $("#go").textContent = `Готово: добавлено ${added}, обновлено ${updated}`; toast("Импорт завершён");
     });
   }
+}
+
+// ---------- Авито и Дром ----------
+async function market(m) {
+  const [s, f] = await Promise.all([api("/settings"), api("/feeds")]);
+  const L = k => `${f.base}/api/feeds/${k}?key=${f.key}`;
+  const F = (k, t, ph = "", help = "") => `<div class="fld"><label>${t}</label><input name="${k}" value="${esc(s[k] || "")}" placeholder="${esc(ph)}">${help ? `<span class="help">${help}</span>` : ""}</div>`;
+  const C = (k, t, def) => `<label class="ck"><input type="checkbox" data-ck="${k}" ${(s[k] ?? def) === "1" ? "checked" : ""}>${t}</label>`;
+  const st = x => `<b>${x.total}</b> товаров${x.noPhoto ? ` · без фото: ${x.noPhoto}` : ""}${x.noOem ? ` · без OEM: ${x.noOem}` : ""}`;
+  const copy = id => `<button type="button" class="btn sm line-d" data-copy="${id}">Копировать</button>`;
+  m.innerHTML = `<h1>Авито и Дром</h1>
+  <p class="note" style="margin-top:-10px;margin-bottom:16px">Сайт сам формирует файлы выгрузки из каталога. Площадки забирают их по ссылке и обновляют объявления: изменили цену или наличие в админке — изменится и на площадке. Ссылки секретные, не публикуйте их.</p>
+  <div class="g2">
+    <div class="pnl"><h3>Авито — автозагрузка</h3><p>${st(f.stat.avito)}</p>
+      <div class="fld"><label>Ссылка на XML-фид</label><input readonly id="l-avito" value="${esc(L("avito.xml"))}" class="mono" style="font-size:12px"></div>
+      <div class="bar">${copy("l-avito")}<a class="btn sm line-d" href="${esc(L("avito.xml"))}" target="_blank">Открыть</a><a class="btn sm line-d" href="https://www.avito.ru/autoload/documentation" target="_blank">Документация Авито</a></div>
+      <ol class="note" style="font-size:13.5px;padding-left:18px;margin:0"><li>Авито → Профессиональные инструменты → Автозагрузка.</li><li>Способ загрузки — «По ссылке», вставьте ссылку выше, задайте расписание.</li><li>После первой загрузки проверьте отчёт Авито: если он укажет на поле с ошибкой, значения категорий меняются ниже без программиста.</li></ol></div>
+    <div class="pnl"><h3>Дром — прайс-лист</h3><p>${st(f.stat.drom)}</p>
+      <div class="fld"><label>Ссылка на прайс (CSV)</label><input readonly id="l-drom" value="${esc(L("drom.csv"))}" class="mono" style="font-size:12px"></div>
+      <div class="bar">${copy("l-drom")}<a class="btn sm" href="${esc(L("drom.csv"))}&dl=1">Скачать прайс</a></div>
+      <ol class="note" style="font-size:13.5px;padding-left:18px;margin:0"><li>baza.drom.ru → Личный кабинет → Прайс-листы.</li><li>Загрузите скачанный файл или укажите ссылку, если в кабинете доступна загрузка по ссылке.</li><li>Колонки — по шаблону Дрома (24 поля): артикул, наименование, новый/б.у., марка, модель, кузов, L/R, F/R, цена, наличие, фото, поставщик, ИНН, адрес склада.</li></ol></div>
+  </div>
+  <form id="mf">
+  <div class="pnl"><h3>Цены для площадок</h3><div class="g3">${F("feed_rate", "Курс: сколько ₸ за 1 ₽", "5.6", "Пусто — цены выгружаются в тенге как есть")}${F("feed_markup", "Наценка для площадок, %", "0", "Добавляется к цене сайта до пересчёта")}<div class="fld"><label>Что выгружать</label>${C("feed_only_stock", "Только в наличии", "0")}${C("feed_only_photo", "Только с фото", "0")}${C("feed_only_price", "Только с ценой (без «по запросу»)", "1")}</div></div>
+    ${F("feed_footer", "Текст в конце каждого объявления", "Отправляем из Казахстана в Россию с документами. Подбор по VIN — пишите.")}</div>
+  <div class="pnl"><h3>Авито — данные объявлений</h3>
+    <div class="g3">${F("avito_address", "Адрес (город на Авито)", "Москва", "Обязателен. Укажите город/адрес, от которого показывать объявления")}${F("avito_phone", "Телефон для Авито", s.phone || "+7…")}${F("avito_manager", "Имя менеджера", "AUTO PARTS STORE")}</div>
+    <div class="g4">${F("avito_category", "Category", "Запчасти и аксессуары")}${F("avito_goods_type", "GoodsType", "Запчасти")}${F("avito_product_type", "ProductType", "Для автомобилей")}${F("avito_ad_type", "AdType", "Товар приобретен на продажу")}</div>
+    <p class="note">Пустые поля — значения по умолчанию (показаны серым). Состояние выгружается как «Новое» / «Б/у», наличие — «В наличии» / «Под заказ».</p></div>
+  <div class="pnl"><h3>Дром — данные поставщика</h3><div class="g4">${F("drom_supplier", "Поставщик", "AUTO PARTS STORE")}${F("drom_inn", "ИНН / БИН", "")}${F("drom_address", "Адрес склада", "Шымкент, …")}${F("drom_days", "Срок под заказ, дней", "14")}</div></div>
+  <button class="btn">Сохранить настройки выгрузок</button> <button type="button" class="btn line-d" id="newkey">Сменить секретный ключ ссылок</button></form>`;
+  $$("[data-copy]", m).forEach(b => b.onclick = () => { const i = $("#" + b.dataset.copy, m); i.select(); navigator.clipboard?.writeText(i.value); toast("Ссылка скопирована"); });
+  $("#mf", m).onsubmit = async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); $$("[data-ck]", m).forEach(c => d[c.dataset.ck] = c.checked ? "1" : "0"); await api("/settings", { method: "PUT", body: d }); toast("Сохранено"); market(m); };
+  $("#newkey", m).onclick = async () => { if (!confirm("Старые ссылки перестанут работать — их нужно будет заменить в кабинетах Авито и Дрома. Продолжить?")) return; await api("/feeds/key", { method: "POST" }); market(m); };
 }
 
 // ---------- сотрудники ----------

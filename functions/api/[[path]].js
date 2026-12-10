@@ -28,6 +28,7 @@ async function init(db) {
   const b = await db.prepare("SELECT COUNT(*) n FROM brands").first();
   if (!b.n) await seed(db);
   else await splitModels(db);
+  await addColumns(db);
   ready = true;
 }
 async function seed(db) {
@@ -75,6 +76,13 @@ async function splitModels(db) {
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('mig_split_models','1')").run();
 }
 
+// Новые поля товара для площадок (Авито, Дром)
+const EXTRA = { export_avito: "INTEGER DEFAULT 1", export_drom: "INTEGER DEFAULT 1", cross_oem: "TEXT DEFAULT ''", lr: "TEXT DEFAULT ''", fr: "TEXT DEFAULT ''", ud: "TEXT DEFAULT ''", color: "TEXT DEFAULT ''" };
+async function addColumns(db) {
+  const have = new Set((await db.prepare("PRAGMA table_info(parts)").all()).results.map(c => c.name));
+  for (const [c, t] of Object.entries(EXTRA)) if (!have.has(c)) await db.prepare(`ALTER TABLE parts ADD COLUMN ${c} ${t}`).run();
+}
+
 // ---------- утилиты ----------
 const json = (d, s = 200, h = {}) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json; charset=utf-8", ...h } });
 const err = (m, s = 400) => json({ error: m }, s);
@@ -115,16 +123,18 @@ async function partIn(db, b) {
   const title = clean(b.title, 300);
   return {
     title, oem: clean(b.oem, 120), oem_norm: normOem(b.oem),
-    search: [title, b.oem, normOem(b.oem), br?.name, md?.name, cat?.name, cat?.pn].filter(Boolean).join(" ").toLowerCase().replace(/ё/g, "е"),
+    search: [title, b.oem, normOem(b.oem), b.cross_oem, normOem(b.cross_oem), br?.name, md?.name, cat?.name, cat?.pn].filter(Boolean).join(" ").toLowerCase().replace(/ё/g, "е"),
     brand_id: +b.brand_id || null, model_id: +b.model_id || null, generation_id: +b.generation_id || null,
     year_from: +b.year_from || null, year_to: +b.year_to || null, category_id: +b.category_id || null,
     condition: COND.includes(b.condition) ? b.condition : "new", price: Math.max(0, Math.round(+b.price || 0)),
     availability: qty > 0 ? "in_stock" : "on_request", stock: JSON.stringify(stock), qty_total: qty,
     compat_verified: b.compat_verified ? 1 : 0, compat_note: clean(b.compat_note, 1000), description: clean(b.description, 5000),
     images: JSON.stringify(Array.isArray(b.images) ? b.images.slice(0, 20).map(x => clean(x, 500)) : []), status: b.status === "hidden" ? "hidden" : "active",
+    export_avito: b.export_avito === false || b.export_avito === 0 || b.export_avito === "0" ? 0 : 1, export_drom: b.export_drom === false || b.export_drom === 0 || b.export_drom === "0" ? 0 : 1,
+    cross_oem: clean(b.cross_oem, 500), lr: ["L", "R"].includes(b.lr) ? b.lr : "", fr: ["F", "R"].includes(b.fr) ? b.fr : "", ud: ["U", "D"].includes(b.ud) ? b.ud : "", color: clean(b.color, 60),
   };
 }
-const PCOLS = ["title", "oem", "oem_norm", "search", "brand_id", "model_id", "generation_id", "year_from", "year_to", "category_id", "condition", "price", "availability", "stock", "qty_total", "compat_verified", "compat_note", "description", "images", "status"];
+const PCOLS = ["title", "oem", "oem_norm", "search", "brand_id", "model_id", "generation_id", "year_from", "year_to", "category_id", "condition", "price", "availability", "stock", "qty_total", "compat_verified", "compat_note", "description", "images", "status", "export_avito", "export_drom", "cross_oem", "lr", "fr", "ud", "color"];
 const insPart = (db, p) => db.prepare(`INSERT INTO parts (${PCOLS.join(",")}) VALUES (${PCOLS.map(() => "?").join(",")}) RETURNING id`).bind(...PCOLS.map(c => p[c]));
 
 // ---------- поиск ----------
@@ -215,7 +225,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     let m;
     if (path === "/meta" && M === "GET") {
       const [r, s, c] = await Promise.all([refs(db), db.prepare("SELECT key, value FROM settings").all(), db.prepare("SELECT category_id c, model_id m, COUNT(*) n FROM parts WHERE status='active' GROUP BY category_id, model_id").all()]);
-      return json({ ...r, settings: Object.fromEntries(s.results.map(x => [x.key, x.value])), counts: c.results }, 200, { "cache-control": "public, max-age=30" });
+      return json({ ...r, settings: Object.fromEntries(s.results.filter(x => !/^(feed_|avito_|drom_|mig_)/.test(x.key)).map(x => [x.key, x.value])), counts: c.results }, 200, { "cache-control": "public, max-age=30" });
     }
     if (path === "/parts" && M === "GET") return json(await listParts(db, url.searchParams, false));
     if ((m = path.match(/^\/parts\/(\d+)$/)) && M === "GET") {
@@ -224,11 +234,12 @@ export async function onRequest({ request, env, params, waitUntil }) {
       waitUntil(db.prepare("UPDATE parts SET views=views+1 WHERE id=?").bind(+m[1]).run());
       return json(partOut(r));
     }
-    if ((m = path.match(/^\/img\/([\w-]+)$/)) && M === "GET") {
+    if ((m = path.match(/^\/img\/([\w-]+?)(?:\.(?:jpg|jpeg|png|webp))?$/)) && M === "GET") {
       const r = await db.prepare("SELECT mime, data FROM images WHERE id=?").bind(m[1]).first();
       if (!r) return new Response("not found", { status: 404 });
       return new Response(new Uint8Array(r.data), { headers: { "content-type": r.mime || "image/webp", "cache-control": "public, max-age=31536000, immutable" } });
     }
+    if ((m = path.match(/^\/feeds\/(avito\.xml|drom\.csv)$/)) && M === "GET") return await feed(db, m[1], url);
     if (path === "/orders" && M === "POST") {
       const b = await request.json(); const sp = await spam(db, request, b); if (sp) return err(sp, 429);
       if (!validPhone(b.phone)) return err("Укажите номер телефона");
@@ -350,6 +361,14 @@ async function admin(path, M, request, url, db, user) {
     }
     return json({ ok: true, added, updated });
   }
+  if (path === "/admin/feeds" && M === "GET") {
+    if (!can("settings")) return deny();
+    const S = await feedSettings(db, true);
+    const stat = {};
+    for (const k of ["avito", "drom"]) { const r = await feedRows(db, k, S); stat[k] = { total: r.length, noPhoto: r.filter(x => !JSON.parse(x.images || "[]").length).length, noPrice: r.filter(x => !x.price).length, noOem: r.filter(x => !x.oem).length }; }
+    return json({ key: S.feed_key, stat, base: url.origin });
+  }
+  if (path === "/admin/feeds/key" && M === "POST") { if (!can("settings")) return deny(); const k = crypto.randomUUID().replace(/-/g, "").slice(0, 16); await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('feed_key', ?)").bind(k).run(); return json({ key: k }); }
   if (path === "/admin/export" && M === "GET") { if (!can("parts")) return deny(); return json((await db.prepare("SELECT * FROM parts ORDER BY id").all()).results.map(partOut)); }
   if (path === "/admin/images" && M === "POST") {
     if (!can("parts_edit") && !can("settings")) return deny();
@@ -443,4 +462,74 @@ async function admin(path, M, request, url, db, user) {
     }
   }
   return err("Не найдено", 404);
+}
+
+
+// ---------- выгрузки на площадки ----------
+async function feedSettings(db, create) {
+  const S = Object.fromEntries((await db.prepare("SELECT key, value FROM settings WHERE key LIKE 'feed_%' OR key LIKE 'avito_%' OR key LIKE 'drom_%' OR key IN ('phone','hours')").all()).results.map(r => [r.key, r.value]));
+  if (!S.feed_key && create) { S.feed_key = crypto.randomUUID().replace(/-/g, "").slice(0, 16); await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('feed_key', ?)").bind(S.feed_key).run(); }
+  return S;
+}
+async function feedRows(db, kind, S) {
+  const w = ["p.status='active'", kind === "avito" ? "p.export_avito=1" : "p.export_drom=1"];
+  if (S.feed_only_stock === "1") w.push("p.qty_total>0");
+  if (S.feed_only_price !== "0") w.push("p.price>0");
+  if (S.feed_only_photo === "1") w.push("p.images NOT IN ('[]','')");
+  return (await db.prepare(`SELECT p.*, b.name brand, m.name model, g.name gen, g.body body, g.year_from gy1, g.year_to gy2, c.name cat, pc.name pcat FROM parts p
+    LEFT JOIN brands b ON b.id=p.brand_id LEFT JOIN models m ON m.id=p.model_id LEFT JOIN generations g ON g.id=p.generation_id
+    LEFT JOIN categories c ON c.id=p.category_id LEFT JOIN categories pc ON pc.id=c.parent_id WHERE ${w.join(" AND ")} ORDER BY p.id LIMIT 20000`).all()).results;
+}
+const xml = s => String(s ?? "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const cdata = s => "<![CDATA[" + String(s ?? "").replace(/]]>/g, "]]]]><![CDATA[>") + "]]>";
+function feedPrice(p, S) {
+  const rate = parseFloat(String(S.feed_rate || "").replace(",", ".")), mk = parseFloat(String(S.feed_markup || "0").replace(",", ".")) || 0;
+  let v = p.price * (1 + mk / 100); if (rate > 0) v = v / rate;
+  return Math.max(0, Math.round(v / 10) * 10);
+}
+const years = p => p.year_from ? `${p.year_from}-${p.year_to || ""}` : p.gy1 ? `${Math.max(p.gy1, 2015)}-${p.gy2 || ""}` : "";
+const LR = { L: "Левый", R: "Правый" }, FR = { F: "Передний", R: "Задний" }, UD = { U: "Верхний", D: "Нижний" };
+function describe(p, S) {
+  const lines = [p.title, p.condition === "used" ? "Оригинальная деталь, снята с автомобиля." : "Новая оригинальная деталь."];
+  const car = [p.brand, p.model, p.gen, years(p) && `(${years(p).replace(/-$/, "-н.в.")})`].filter(Boolean).join(" ");
+  if (car) lines.push("Применимость: " + car + (p.compat_verified ? "" : ". Перед покупкой уточните совместимость по VIN."));
+  if (p.oem) lines.push("OEM-номер: " + p.oem); if (p.cross_oem) lines.push("Номера замен: " + p.cross_oem);
+  if (p.description) lines.push(p.description);
+  if (S.feed_footer) lines.push(S.feed_footer);
+  return lines.join("\n");
+}
+async function feed(db, file, url) {
+  const S = await feedSettings(db, false);
+  if (!S.feed_key || url.searchParams.get("key") !== S.feed_key) return new Response("Неверный ключ выгрузки", { status: 403 });
+  const kind = file.startsWith("avito") ? "avito" : "drom";
+  const rows = await feedRows(db, kind, S), base = url.origin;
+  const imgs = p => JSON.parse(p.images || "[]").slice(0, 10).map(x => /^https?:/.test(x) ? x : `${base}/api/img/${x}.jpg`);
+  const link = p => `${base}/p/${p.id}-${slugify(p.title)}`;
+  if (kind === "avito") {
+    const ads = rows.map(p => `  <Ad>
+    <Id>APS-${p.id}</Id>
+    <Address>${xml(S.avito_address)}</Address>
+    ${S.avito_manager ? `<ManagerName>${xml(S.avito_manager)}</ManagerName>` : ""}
+    <ContactPhone>${xml(S.avito_phone || S.phone || "+7 701 802 6661")}</ContactPhone>
+    <Category>${xml(S.avito_category || "Запчасти и аксессуары")}</Category>
+    <GoodsType>${xml(S.avito_goods_type || "Запчасти")}</GoodsType>
+    <ProductType>${xml(S.avito_product_type || "Для автомобилей")}</ProductType>
+    <AdType>${xml(S.avito_ad_type || "Товар приобретен на продажу")}</AdType>
+    <Title>${xml(p.title.slice(0, 50))}</Title>
+    <Description>${cdata(describe(p, S) + "\n" + link(p))}</Description>
+    <Price>${feedPrice(p, S)}</Price>
+    <Condition>${p.condition === "used" ? "Б/у" : "Новое"}</Condition>
+    <Availability>${p.qty_total > 0 ? "В наличии" : "Под заказ"}</Availability>
+    ${p.oem ? `<OEM>${xml(p.oem)}</OEM>` : ""}
+    <Brand>${xml(p.brand || "")}</Brand>
+    ${imgs(p).length ? `<Images>${imgs(p).map(u => `<Image url="${xml(u)}"/>`).join("")}</Images>` : ""}
+  </Ad>`).join("\n");
+    return new Response(`<?xml version="1.0" encoding="UTF-8"?>\n<Ads formatVersion="3" target="Avito.ru">\n${ads}\n</Ads>\n`, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "no-store" } });
+  }
+  const H = ["Артикул", "Наименование товара", "Новый/б.у.", "Марка", "Модель", "Кузов", "Номер", "Производитель", "Двигатель", "Год", "L/R", "F/R", "U/D", "Цвет", "Номера замен", "Примеч.", "Кол-во", "Цена", "Наличие", "Сроки доставки", "Фотография", "Поставщик", "ИНН поставщика", "Адрес склада"];
+  const q = v => { const t = String(v ?? "").replace(/\r?\n/g, " "); return /[;"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const lines = rows.map(p => [p.oem || `APS-${p.id}`, p.title, p.condition === "used" ? "б/у" : "новый", p.brand, p.model, p.body || p.gen, p.oem, p.brand, "", years(p), LR[p.lr] || "", FR[p.fr] || "", UD[p.ud] || "", p.color, p.cross_oem,
+    describe(p, S).replace(/\n/g, " ") + " " + link(p), p.qty_total > 0 ? p.qty_total : 1, feedPrice(p, S), p.qty_total > 0 ? "в наличии" : "под заказ", p.qty_total > 0 ? "" : (S.drom_days || ""),
+    imgs(p).join(","), S.drom_supplier || "AUTO PARTS STORE", S.drom_inn || "", S.drom_address || ""].map(q).join(";"));
+  return new Response("﻿" + [H.join(";"), ...lines].join("\r\n"), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": url.searchParams.get("dl") ? 'attachment; filename="drom-price.csv"' : "inline", "cache-control": "no-store" } });
 }
