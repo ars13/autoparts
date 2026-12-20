@@ -7,7 +7,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = n => (Number(n) || 0).toLocaleString("ru-RU").replace(/ |,/g, " ") + " ₸";
 const NOW_Y = new Date().getFullYear();
-const MIN_Y = 2015;
+const MIN_Y = 1990;
 
 const DEF = {
   phone: "+7 701 802 6661", whatsapp: "77018026661", email: "", instagram: "", telegram: "", hours: "",
@@ -235,9 +235,9 @@ async function pageHome(app) {
   </div></section>
 
   <section class="s"><div class="wrap">
-    <div class="sh rv"><div><div class="eyebrow">Марки и модели</div><h2>Выберите автомобиль</h2></div><p>Работаем с проверенным списком моделей Hyundai и Kia с ${MIN_Y} года — по ним мы регулярно получаем оригинальные детали из Южной Кореи.</p></div>
-    <div class="brands">${META.brands.map(b => `<div class="bcard rv"><h3>${esc(b.name)} <a href="/catalog?brand=${b.slug}" data-link>Все детали</a></h3><div class="sub">${modelsOf(b.id).length} моделей · с ${MIN_Y} года</div>
-      <div class="mlist">${modelsOf(b.id).map(m => `<a href="/catalog?brand=${b.slug}&model=${m.slug}" data-link>${esc(m.name)}<small>${gensOf(m.id).map(g => esc(g.name)).join(" · ")}<br>${modelYears(m.id)}</small></a>`).join("")}</div></div>`).join("") || `<div class="empty">Справочник моделей загружается…</div>`}</div>
+    <div class="sh rv"><div><div class="eyebrow">Марки и модели</div><h2>Выберите автомобиль</h2></div><p>Все модели и поколения Hyundai и Kia. Оригинальные детали из Южной Кореи — если нужной нет в каталоге, подберём по VIN.</p></div>
+    <div class="brands">${META.brands.map(b => `<div class="bcard rv"><h3>${esc(b.name)} <a href="/catalog?brand=${b.slug}" data-link>Все детали</a></h3><div class="sub">${modelsOf(b.id).length} моделей</div>
+      <div class="mlist">${modelsOf(b.id).map(m => `<a href="/catalog?brand=${b.slug}&model=${m.slug}" data-link>${esc(m.name)}<small>${(n => n + " " + (n % 10 === 1 && n % 100 !== 11 ? "поколение" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "поколения" : "поколений"))(gensOf(m.id).length)}<br>${modelYears(m.id)}</small></a>`).join("")}</div></div>`).join("") || `<div class="empty">Справочник моделей загружается…</div>`}</div>
   </div></section>
 
   <section class="s white"><div class="wrap">

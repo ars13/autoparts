@@ -2,7 +2,7 @@
 // Привязки: D1 → переменная DB. Секрет ADMIN_PASSWORD — пароль владельца (логин «owner»).
 // Необязательно: TG_TOKEN и TG_CHAT — уведомления о заказах и заявках в Telegram.
 
-import { SEED } from "../../lib/seed.js";
+import { SEED, CATALOG_V } from "../../lib/seed.js";
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS brands (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT UNIQUE, sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1)`,
@@ -22,7 +22,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hits (ip TEXT, ts INTEGER)`,
 ];
 let ready = false;
-const SCHEMA_V = "9";
+const SCHEMA_V = "10";
 async function init(db) {
   if (ready) return;
   // Быстрый путь: схема актуальна — один запрос (лимит запросов к D1 на бесплатном тарифе)
@@ -33,6 +33,7 @@ async function init(db) {
   else await splitModels(db);
   await addColumns(db);
   await addConsumables(db);
+  await syncCatalog(db);
   await linkByCode(db);
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_v', ?)").bind(SCHEMA_V).run();
   ready = true;
@@ -90,24 +91,35 @@ async function splitModels(db) {
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('mig_split_models','1')").run();
 }
 
+// Полный справочник моделей и поколений из SEED: добавляет недостающее, обновляет годы, сортирует (модели — по алфавиту,
+// поколения — по году, рестайлинг сразу после своего поколения). Несколько запросов, без цикла по строкам (лимиты D1).
+async function syncCatalog(db) {
+  if ((await db.prepare("SELECT value FROM settings WHERE key='mig_catalog'").first())?.value === CATALOG_V) return;
+  const q = v => v == null ? "NULL" : typeof v === "number" ? String(v) : "'" + String(v).replace(/'/g, "''") + "'";
+  const brands = (await db.prepare("SELECT id, name FROM brands").all()).results;
+  const mrows = [], grows = [];
+  for (const b of SEED.brands) {
+    const br = brands.find(x => x.name === b.name); if (!br) continue;
+    for (const m of b.models) { mrows.push(`(${br.id},${q(m.name)},${q(slugify(m.name))})`); for (const [g, y1, y2] of m.gens) grows.push(`(${br.id},${q(m.name)},${q(g)},${q(y1)},${q(y2 ?? null)})`); }
+  }
+  if (mrows.length) await db.prepare(`WITH v(b,n,s) AS (VALUES ${mrows.join(",")}) INSERT INTO models (brand_id, name, slug, sort, active) SELECT v.b, v.n, v.s, 0, 1 FROM v WHERE NOT EXISTS (SELECT 1 FROM models m WHERE m.brand_id=v.b AND m.name=v.n)`).run();
+  if (grows.length) {
+    const V = `WITH v(b,m,g,y1,y2) AS (VALUES ${grows.join(",")})`;
+    await db.prepare(`${V} INSERT INTO generations (model_id, name, year_from, year_to, active) SELECT mo.id, v.g, v.y1, v.y2, 1 FROM v JOIN models mo ON mo.brand_id=v.b AND mo.name=v.m WHERE NOT EXISTS (SELECT 1 FROM generations x WHERE x.model_id=mo.id AND x.name=v.g)`).run();
+    await db.prepare(`${V} UPDATE generations SET year_from=u.y1, year_to=u.y2 FROM (SELECT mo.id mid, v.g, v.y1, v.y2 FROM v JOIN models mo ON mo.brand_id=v.b AND mo.name=v.m) u WHERE generations.model_id=u.mid AND generations.name=u.g`).run();
+  }
+  await db.prepare("UPDATE models SET sort=0").run();
+  await db.prepare("UPDATE generations SET sort=COALESCE(year_from,0)*10 + (CASE WHEN name LIKE '%рестайлинг%' THEN 5 ELSE 0 END)").run();
+  await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('mig_catalog', ?)").bind(CATALOG_V).run();
+}
+
 // Код автомобиля в оригинальном номере Hyundai/Kia (6-й и 7-й символы): 86511-N9000 → N9 = Tucson NX4.
 // Только проверенные коды; неизвестные не угадываем.
-const OEM_CODES = { N9: ["Tucson", "NX4"], N7: ["Tucson", "NX4"], D3: ["Tucson", "TL"], D7: ["Tucson", "TL"], L1: ["Sonata", "DN8"], C1: ["Sonata", "LF"], AA: ["Elantra", "CN7"], F2: ["Elantra", "AD"], S1: ["Santa Fe", "TM"], "2W": ["Santa Fe", "DM"], P6: ["Santa Fe", "MX5"], S8: ["Palisade", "LX2"], P9: ["Palisade", "LX3"], G8: ["Grandeur", "IG"], J9: ["Kona", "OS"], BE: ["Kona", "SX2"], CG: ["Staria", "US4"], F1: ["Sportage", "QL"], P1: ["Sportage", "NQ5"], P2: ["Sorento", "MQ4"], C5: ["Sorento", "UM"], Q5: ["Seltos", "SP2"], L2: ["K5", "DL3"], L3: ["K5", "DL3"], D4: ["Optima", "JF"], R0: ["Carnival", "KA4"], A9: ["Carnival", "YP"], F6: ["K7", "YG"], "2J": ["Mohave", "HM"], Q0: ["Bayon", "BC3"], GI: ["Ioniq 5", "NE"], O3: ["Custin", "KU"], MA: ["Mufasa", "NU2"], "J5": ["Stinger", "CK"], "CV": ["EV6", "CV"], "K5": ["Santa Cruz", "NX4A"], "4H": ["Grand Starex", "TQ"] };
-const CODES_V = "4";
+const OEM_CODES = { N9: ["Tucson", "NX4"], N7: ["Tucson", "NX4"], D3: ["Tucson", "TL"], D7: ["Tucson", "TL"], L1: ["Sonata", "DN8"], C1: ["Sonata", "LF"], AA: ["Elantra", "CN7"], F2: ["Elantra", "AD"], S1: ["Santa Fe", "TM"], "2W": ["Santa Fe", "DM"], P6: ["Santa Fe", "MX5"], S8: ["Palisade", "LX2"], P9: ["Palisade", "LX3"], G8: ["Grandeur", "IG"], J9: ["Kona", "OS"], BE: ["Kona", "SX2"], CG: ["Staria", "US4"], F1: ["Sportage", "QL"], P1: ["Sportage", "NQ5"], P2: ["Sorento", "MQ4"], C5: ["Sorento", "UM"], Q5: ["Seltos", "SP2"], L2: ["K5", "DL3"], L3: ["K5", "DL3"], D4: ["Optima", "JF"], R0: ["Carnival", "KA4"], A9: ["Carnival", "YP"], F6: ["K7", "YG"], "2J": ["Mohave", "HM"], Q0: ["Bayon", "BC3"], GI: ["Ioniq 5", "NE"], O3: ["Custin", "KU"], MA: ["Mufasa", "NU2"], A0: ["Creta", "GS"], BV: ["Creta", "SU2"], H5: ["Accent", "HC"], G4: ["i30", "PD"], "J5": ["Stinger", "CK"], "CV": ["EV6", "CV"], "K5": ["Santa Cruz", "NX4A"], "4H": ["Grand Starex", "TQ"] };
+const CODES_V = "5";
 // Привязка товаров без модели (или без поколения) к модели/поколению по коду в артикуле. Один раз на версию списка кодов.
 async function linkByCode(db) {
   if ((await db.prepare("SELECT value FROM settings WHERE key='mig_oem_codes'").first())?.value === CODES_V) return;
-  // v3–v4: дополнительные модели Hyundai/Kia с 2015 г.
-  const ADD = { hyundai: [["Bayon", [["BC3", 2021, null]]], ["Ioniq 5", [["NE", 2021, null]]], ["Custin", [["KU", 2021, null]]], ["Mufasa", [["NU2", 2023, null]]], ["Venue", [["QX", 2019, null]]], ["i40", [["VF", 2015, 2019]]], ["Ioniq 6", [["CE", 2022, null]]], ["Santa Cruz", [["NX4A", 2021, null]]], ["Grand Starex", [["TQ", 2015, 2021]]]], kia: [["Soul", [["PS", 2015, 2019], ["SK3", 2019, null]]], ["Stinger", [["CK", 2017, 2023]]], ["Niro", [["DE", 2016, 2022], ["SG2", 2022, null]]], ["EV6", [["CV", 2021, null]]], ["EV9", [["MV", 2023, null]]], ["Sonet", [["QY", 2020, null]]], ["Carens", [["KY", 2021, null]]], ["K9", [["RJ", 2018, null]]]] };
-  for (const [slug, list] of Object.entries(ADD)) {
-    const br = await db.prepare("SELECT id FROM brands WHERE slug=?").bind(slug).first(); if (!br) continue;
-    let sort = ((await db.prepare("SELECT MAX(sort) s FROM models WHERE brand_id=?").bind(br.id).first())?.s || 0) + 1;
-    for (const [name, gens] of list) {
-      if (await db.prepare("SELECT id FROM models WHERE brand_id=? AND name=?").bind(br.id, name).first()) continue;
-      const m = await db.prepare("INSERT INTO models (brand_id, name, slug, sort, active) VALUES (?,?,?,?,1) RETURNING id").bind(br.id, name, slugify(name), sort++).first();
-      await db.batch(gens.map(([g, y1, y2], gi) => db.prepare("INSERT INTO generations (model_id, name, year_from, year_to, sort) VALUES (?,?,?,?,?)").bind(m.id, g, y1, y2, gi)));
-    }
-  }
   const gens = (await db.prepare("SELECT g.id gid, g.name gname, m.id mid, m.name mname, m.brand_id bid FROM generations g JOIN models m ON m.id=g.model_id").all()).results;
   const st = [];
   for (const [code, [mn, gn]] of Object.entries(OEM_CODES)) {
@@ -152,7 +164,7 @@ const COND = ["new", "used"];
 async function refs(db, all) {
   const a = all ? "" : " WHERE active=1";
   const [b, m, g, c, l] = await db.batch([
-    db.prepare(`SELECT * FROM brands${a} ORDER BY sort, name`), db.prepare(`SELECT * FROM models${a} ORDER BY sort, name`),
+    db.prepare(`SELECT * FROM brands${a} ORDER BY sort, name`), db.prepare(`SELECT * FROM models${a} ORDER BY sort, name COLLATE NOCASE`),
     db.prepare(`SELECT * FROM generations${a} ORDER BY sort, year_from`), db.prepare(`SELECT * FROM categories${a} ORDER BY sort, name`),
     db.prepare(`SELECT * FROM locations${a} ORDER BY sort, id`),
   ]);
@@ -212,7 +224,7 @@ async function listParts(db, q, admin) {
   if (q.get("model")) { w.push("p.model_id IN (SELECT id FROM models WHERE slug=? OR id=?)"); a.push(q.get("model"), num("model") || -1); }
   if (num("gen")) {
     const g = num("gen");
-    w.push("(p.generation_id=? OR (p.generation_id IS NULL AND (p.year_from IS NULL OR p.year_from<=(SELECT COALESCE(year_to,2100) FROM generations WHERE id=?)) AND (p.year_to IS NULL OR p.year_to>=(SELECT year_from FROM generations WHERE id=?))))");
+    w.push("(p.generation_id IN (SELECT x.id FROM generations x, generations s WHERE s.id=? AND x.model_id=s.model_id AND replace(x.name,' рестайлинг','')=replace(s.name,' рестайлинг','')) OR (p.generation_id IS NULL AND (p.year_from IS NULL OR p.year_from<=(SELECT COALESCE(year_to,2100) FROM generations WHERE id=?)) AND (p.year_to IS NULL OR p.year_to>=(SELECT year_from FROM generations WHERE id=?))))");
     a.push(g, g, g);
   }
   if (num("year")) { const y = num("year"); w.push("(p.year_from IS NULL OR p.year_from<=?) AND (p.year_to IS NULL OR p.year_to>=?) AND (p.generation_id IS NULL OR p.generation_id IN (SELECT id FROM generations WHERE year_from<=? AND COALESCE(year_to,2100)>=?))"); a.push(y, y, y, y); }
@@ -604,7 +616,7 @@ function feedPrice(p, S) {
   let v = p.price * (1 + mk / 100); if (rate > 0) v = v / rate;
   return Math.max(0, Math.round(v / 10) * 10);
 }
-const years = p => p.year_from ? `${p.year_from}-${p.year_to || ""}` : p.gy1 ? `${Math.max(p.gy1, 2015)}-${p.gy2 || ""}` : "";
+const years = p => p.year_from ? `${p.year_from}-${p.year_to || ""}` : p.gy1 ? `${p.gy1}-${p.gy2 || ""}` : "";
 const LR = { L: "Левый", R: "Правый" }, FR = { F: "Передний", R: "Задний" }, UD = { U: "Верхний", D: "Нижний" };
 function describe(p, S) {
   const lines = [p.title, p.condition === "used" ? "Оригинальная деталь, снята с автомобиля." : "Новая оригинальная деталь."];
