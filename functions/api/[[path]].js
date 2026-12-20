@@ -22,7 +22,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hits (ip TEXT, ts INTEGER)`,
 ];
 let ready = false;
-const SCHEMA_V = "10";
+const SCHEMA_V = "11";
 async function init(db) {
   if (ready) return;
   // Быстрый путь: схема актуальна — один запрос (лимит запросов к D1 на бесплатном тарифе)
@@ -131,17 +131,28 @@ async function linkByCode(db) {
 }
 
 // Новые поля товара для площадок (Авито, Дром)
-const EXTRA = { cost: "INTEGER DEFAULT 0", sup_qty: "INTEGER DEFAULT 0", sup_tag: "TEXT DEFAULT ''", price_src: "TEXT DEFAULT ''", src: "TEXT DEFAULT ''", import_tag: "TEXT DEFAULT ''", export_avito: "INTEGER DEFAULT 1", export_drom: "INTEGER DEFAULT 1", cross_oem: "TEXT DEFAULT ''", lr: "TEXT DEFAULT ''", fr: "TEXT DEFAULT ''", ud: "TEXT DEFAULT ''", color: "TEXT DEFAULT ''" };
+const EXTRA = { cost: "INTEGER DEFAULT 0", price_loc: "INTEGER", sup_qty: "INTEGER DEFAULT 0", sup_tag: "TEXT DEFAULT ''", price_src: "TEXT DEFAULT ''", src: "TEXT DEFAULT ''", import_tag: "TEXT DEFAULT ''", export_avito: "INTEGER DEFAULT 1", export_drom: "INTEGER DEFAULT 1", cross_oem: "TEXT DEFAULT ''", lr: "TEXT DEFAULT ''", fr: "TEXT DEFAULT ''", ud: "TEXT DEFAULT ''", color: "TEXT DEFAULT ''" };
 async function addColumns(db) {
   const have = new Set((await db.prepare("PRAGMA table_info(parts)").all()).results.map(c => c.name));
   for (const [c, t] of Object.entries(EXTRA)) if (!have.has(c)) await db.prepare(`ALTER TABLE parts ADD COLUMN ${c} ${t}`).run();
   const lh = new Set((await db.prepare("PRAGMA table_info(locations)").all()).results.map(c => c.name));
   if (!lh.has("lead_days")) await db.prepare("ALTER TABLE locations ADD COLUMN lead_days INTEGER DEFAULT 0").run();
+  if (!lh.has("markup")) await db.prepare("ALTER TABLE locations ADD COLUMN markup TEXT DEFAULT ''").run();
   if (!(await db.prepare("SELECT id FROM locations WHERE kind='supplier'").first())) await db.prepare("INSERT INTO locations (city, kind, name, lead_days, sort) VALUES ('Шымкент','supplier','Региональный склад',3,99)").run();
   // v6: региональный склад — Шымкент; цены поставщика показываются как в прайсе (наценка по умолчанию 0)
   await db.prepare("UPDATE locations SET city='Шымкент' WHERE kind='supplier' AND city='Астана' AND name='Региональный склад'").run();
   if (!(await db.prepare("SELECT value FROM settings WHERE key='sup_markup'").first())?.value) await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('sup_markup','0')").run();
   await db.prepare("UPDATE parts SET price=cost WHERE price_src='sup' AND price=0 AND cost>0").run();
+  // v11: наценка у каждого склада поставщика; склад Kia (ULEX) — отдельно от регионального склада Hyundai
+  if (!(await db.prepare("SELECT value FROM settings WHERE key='mig_kia_sup'").first())) {
+    const first = await db.prepare("SELECT id FROM locations WHERE kind='supplier' ORDER BY id LIMIT 1").first();
+    if (first) {
+      await db.prepare("UPDATE locations SET name='Региональный склад Hyundai' WHERE id=? AND name='Региональный склад'").bind(first.id).run();
+      await db.prepare("UPDATE parts SET price_loc=? WHERE price_src='sup' AND price_loc IS NULL").bind(first.id).run();
+    }
+    await db.prepare("INSERT INTO locations (city, kind, name, lead_days, sort, markup) VALUES ('Шымкент','supplier','Региональный склад Kia',3,100,'20')").run();
+    await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('mig_kia_sup','1')").run();
+  }
 }
 
 // Наличие: свои магазины/склады — «в наличии», склады поставщика — «под заказ»
@@ -168,7 +179,7 @@ async function refs(db, all) {
     db.prepare(`SELECT * FROM generations${a} ORDER BY sort, year_from`), db.prepare(`SELECT * FROM categories${a} ORDER BY sort, name`),
     db.prepare(`SELECT * FROM locations${a} ORDER BY sort, id`),
   ]);
-  return { brands: b.results, models: m.results, generations: g.results, categories: c.results, locations: l.results };
+  return { brands: b.results, models: m.results, generations: g.results, categories: c.results, locations: all ? l.results : l.results.map(({ markup, ...x }) => x) };
 }
 
 function partOut(r, admin) {
@@ -478,11 +489,20 @@ async function admin(path, M, request, url, db, user, env) {
   }
   if (path === "/admin/sup/reprice" && M === "POST") {
     if (!can("settings")) return deny();
-    const { markup } = await request.json(); const mk = parseFloat(String(markup ?? "").replace(",", ".")) || 0;
-    await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('sup_markup', ?)").bind(String(mk)).run();
-    const r = mk ? await db.prepare("UPDATE parts SET price=CAST(ROUND(cost*(1+?/100.0)/100.0)*100 AS INTEGER) WHERE price_src='sup' AND cost>0").bind(mk).run()
-      : await db.prepare("UPDATE parts SET price=CAST(ROUND(cost) AS INTEGER) WHERE price_src='sup' AND cost>0").run();
-    return json({ ok: true, updated: r.meta?.changes ?? null });
+    const { markup, loc } = await request.json(); const raw = String(markup ?? "").trim().replace(",", "."), mk = parseFloat(raw) || 0, L = +loc || 0;
+    if (L) await db.prepare("UPDATE locations SET markup=? WHERE id=? AND kind='supplier'").bind(raw === "" ? "" : String(mk), L).run();
+    else await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('sup_markup', ?)").bind(String(mk)).run();
+    // пересчёт: товары, цена которых взята из прайса этого склада (или всех складов без своей наценки — для общей)
+    const sups = (await db.prepare("SELECT id, markup FROM locations WHERE kind='supplier'").all()).results;
+    const ids = L ? [L] : sups.filter(x => x.markup === "" || x.markup == null).map(x => x.id);
+    let n = 0;
+    for (const id of ids) {
+      const m = await supMarkup(db, id);
+      const r = m ? await db.prepare("UPDATE parts SET price=CAST(ROUND(cost*(1+?/100.0)/100.0)*100 AS INTEGER) WHERE price_src='sup' AND price_loc=? AND cost>0").bind(m, id).run()
+        : await db.prepare("UPDATE parts SET price=CAST(ROUND(cost) AS INTEGER) WHERE price_src='sup' AND price_loc=? AND cost>0").bind(id).run();
+      n += r.meta?.changes || 0;
+    }
+    return json({ ok: true, updated: n });
   }
   if (path === "/admin/parts/photo-by-oem" && M === "POST") {
     if (!can("parts_edit")) return deny();
@@ -763,9 +783,14 @@ async function avitoAdmin(path, M, request, url, db, env, can, deny) {
 }
 
 // ---------- прайс поставщика: «под заказ» с его склада ----------
+// Наценка склада поставщика: своя у склада, иначе общая (settings.sup_markup)
+async function supMarkup(db, L) {
+  const l = await db.prepare("SELECT markup FROM locations WHERE id=?").bind(L).first();
+  if (l && l.markup !== "" && l.markup != null && !isNaN(parseFloat(l.markup))) return parseFloat(l.markup);
+  return parseFloat((await db.prepare("SELECT value FROM settings WHERE key='sup_markup'").first())?.value || "0") || 0;
+}
 async function supplierImport(db, R, rows, L, tag, status) {
-  const mkS = await db.prepare("SELECT value FROM settings WHERE key='sup_markup'").first();
-  const mk = parseFloat(mkS?.value || "0") || 0, salePrice = cost => cost > 0 ? (mk ? Math.round(cost * (1 + mk / 100) / 100) * 100 : Math.round(cost)) : 0; // по умолчанию — цена из прайса
+  const mk = await supMarkup(db, L), salePrice = cost => cost > 0 ? (mk ? Math.round(cost * (1 + mk / 100) / 100) * 100 : Math.round(cost)) : 0; // по умолчанию — цена из прайса
   const chunk = []; for (const r of rows) { const p = await partIn(db, { ...r, price: 0, condition: "new", stock: { [L]: r.qty }, status }, R); if (p.title && p.oem_norm) chunk.push({ p, qty: Math.max(0, Math.floor(+r.qty || 0)), cost: Math.max(0, Math.round(+r.price || 0)) }); }
   const norms = [...new Set(chunk.map(x => x.p.oem_norm))];
   const ex = norms.length ? (await db.prepare(`SELECT id, oem_norm, stock, price, price_src FROM parts WHERE condition='new' AND oem_norm IN (${norms.map(() => "?").join(",")})`).bind(...norms).all()).results : [];
@@ -775,12 +800,12 @@ async function supplierImport(db, R, rows, L, tag, status) {
     if (hit) {
       const s = JSON.parse(hit.stock || "{}"); if (qty > 0) s[L] = qty; else delete s[L];
       const { own, sup } = split(s, R.locations), keep = hit.price_src && hit.price_src !== "sup" && hit.price > 0;
-      st.push(db.prepare("UPDATE parts SET stock=?, qty_total=?, sup_qty=?, availability=?, cost=?, price=?, price_src=?, sup_tag=?, updated_at=datetime('now') WHERE id=?")
-        .bind(JSON.stringify(s), own, sup, own > 0 ? "in_stock" : "on_request", cost, keep ? hit.price : salePrice(cost), keep ? hit.price_src : "sup", String(tag).slice(0, 40), hit.id));
+      st.push(db.prepare("UPDATE parts SET stock=?, qty_total=?, sup_qty=?, availability=?, cost=?, price=?, price_src=?, price_loc=?, sup_tag=?, updated_at=datetime('now') WHERE id=?")
+        .bind(JSON.stringify(s), own, sup, own > 0 ? "in_stock" : "on_request", cost, keep ? hit.price : salePrice(cost), keep ? hit.price_src : "sup", keep ? null : L, String(tag).slice(0, 40), hit.id));
       hit.stock = JSON.stringify(s); updated++;
     } else if (qty > 0) {
       p.price = salePrice(cost);
-      st.push(db.prepare(`INSERT INTO parts (${PCOLS.join(",")}, src, sup_tag, price_src, cost) VALUES (${PCOLS.map(() => "?").join(",")}, 'sup', ?, 'sup', ?)`).bind(...PCOLS.map(c => p[c]), String(tag).slice(0, 40), cost));
+      st.push(db.prepare(`INSERT INTO parts (${PCOLS.join(",")}, src, sup_tag, price_src, cost, price_loc) VALUES (${PCOLS.map(() => "?").join(",")}, 'sup', ?, 'sup', ?, ?)`).bind(...PCOLS.map(c => p[c]), String(tag).slice(0, 40), cost, L));
       ex.push({ oem_norm: p.oem_norm, stock: p.stock, price: p.price, price_src: "sup" }); added++;
     }
   }

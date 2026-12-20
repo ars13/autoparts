@@ -391,7 +391,7 @@ async function pageProduct(app, id) {
       ${p.oem ? `<div class="oemline">OEM-артикул <b id="oem" title="Скопировать">${esc(p.oem)}</b></div>` : ""}
       <div class="buy">
         <div class="price ${p.price ? "" : "req"}">${p.price ? money(p.price) : "Цена по запросу"}</div>
-        <div class="stock">${own.filter(l => p.stock[l.id] > 0).map(l => `<div class="stock-row"><span>${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</span><b class="y">${p.stock[l.id]} шт.</b></div>`).join("")}${sups.map(l => `<div class="stock-row"><span>Региональный склад · ${esc(l.city)}</span><b>перемещение в магазин${+l.lead_days ? " " + l.lead_days + " " + dayWord(+l.lead_days) : ""}</b></div>`).join("")}${!p.qty_total && !sups.length ? `<div class="stock-row"><span>Наличие</span><b>Под заказ — уточнит менеджер</b></div>` : ""}</div>
+        <div class="stock">${own.filter(l => p.stock[l.id] > 0).map(l => `<div class="stock-row"><span>${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</span><b class="y">${p.stock[l.id]} шт.</b></div>`).join("")}${sups.map(l => `<div class="stock-row"><span>${esc(l.name || "Региональный склад")} · ${esc(l.city)}</span><b>перемещение в магазин${+l.lead_days ? " " + l.lead_days + " " + dayWord(+l.lead_days) : ""}</b></div>`).join("")}${!p.qty_total && !sups.length ? `<div class="stock-row"><span>Наличие</span><b>Под заказ — уточнит менеджер</b></div>` : ""}</div>
         <div class="acts"><button class="btn" id="order">Заказать</button><button class="btn line-d" id="compat">Уточнить совместимость</button>
           <a class="btn wa" target="_blank" rel="noopener" href="${wa(`Здравствуйте! Интересует: ${p.title}\nOEM: ${p.oem || "—"}\n${abs(partUrl(p))}`)}">Спросить в WhatsApp</a></div>
       </div>
