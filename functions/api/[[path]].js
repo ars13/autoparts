@@ -241,6 +241,7 @@ async function listParts(db, q, admin) {
   if (num("year")) { const y = num("year"); w.push("(p.year_from IS NULL OR p.year_from<=?) AND (p.year_to IS NULL OR p.year_to>=?) AND (p.generation_id IS NULL OR p.generation_id IN (SELECT id FROM generations WHERE year_from<=? AND COALESCE(year_to,2100)>=?))"); a.push(y, y, y, y); }
   if (q.get("cat")) { w.push("p.category_id IN (SELECT id FROM categories WHERE slug=? OR parent_id=(SELECT id FROM categories WHERE slug=?))"); a.push(q.get("cat"), q.get("cat")); }
   if (COND.includes(q.get("cond"))) { w.push("p.condition=?"); a.push(q.get("cond")); }
+  const wNoAvail = w.length, aNoAvail = a.length; // для счётчиков фильтра «Наличие»
   if (q.get("avail") === "in_stock") w.push("p.qty_total>0");
   if (q.get("avail") === "fast") w.push("(p.qty_total>0 OR p.sup_qty>0)");
   if (num("loc")) w.push(`CAST(json_extract(p.stock, '$."${num("loc")}"') AS INTEGER) > 0`);
@@ -249,14 +250,16 @@ async function listParts(db, q, admin) {
   const where = w.length ? "WHERE " + w.join(" AND ") : "";
   const per = Math.min(+q.get("per") || 24, admin ? 200 : 48), page = Math.max(+q.get("page") || 1, 1);
   const order = { cheap: "CASE WHEN p.price=0 THEN 1 ELSE 0 END, p.price ASC", exp: "p.price DESC", stock: "p.qty_total DESC, p.sup_qty DESC, p.id DESC" }[q.get("sort")] || "p.id DESC";
-  const [items, cnt, fc, fd] = await db.batch([
+  const loc = num("loc"), wa = w.slice(0, wNoAvail).filter(x => !x.startsWith("CAST(json_extract(p.stock")), whereA = wa.length ? "WHERE " + wa.join(" AND ") : "";
+  const [items, cnt, fc, fd, fa] = await db.batch([
     db.prepare(`SELECT p.* FROM parts p ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...a, per, (page - 1) * per),
     db.prepare(`SELECT COUNT(*) n FROM parts p ${where}`).bind(...a),
     db.prepare(`SELECT p.category_id k, COUNT(*) n FROM parts p ${where} GROUP BY p.category_id`).bind(...a),
     db.prepare(`SELECT p.condition k, COUNT(*) n FROM parts p ${where} GROUP BY p.condition`).bind(...a),
+    db.prepare(`SELECT COUNT(*) total, SUM(CASE WHEN p.qty_total>0 THEN 1 ELSE 0 END) now, SUM(CASE WHEN p.qty_total>0 OR p.sup_qty>0 THEN 1 ELSE 0 END) fast FROM parts p ${whereA}`).bind(...a.slice(0, aNoAvail)),
   ]);
   const mp = r => Object.fromEntries(r.results.map(x => [x.k, x.n]));
-  return { items: items.results.map(x => partOut(x, admin)), total: cnt.results[0].n, page, per, facets: { cat: mp(fc), cond: mp(fd) } };
+  return { items: items.results.map(x => partOut(x, admin)), total: cnt.results[0].n, page, per, facets: { cat: mp(fc), cond: mp(fd), avail: fa.results[0] } };
 }
 
 // ---------- доступ ----------

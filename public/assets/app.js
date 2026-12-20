@@ -47,6 +47,7 @@ function carLabel(p) {
 const ownLocs = () => META.locations.filter(l => l.kind === "store" || l.kind === "warehouse");
 const supLocs = () => META.locations.filter(l => l.kind === "supplier");
 const leadDays = p => { const d = supLocs().filter(l => (p.stock || {})[l.id] > 0).map(l => +l.lead_days || 0).filter(Boolean); return d.length ? Math.min(...d) : 0; };
+const leadMax = () => Math.max(0, ...supLocs().map(l => +l.lead_days || 0)) || 3;
 const dayWord = n => n % 10 === 1 && n % 100 !== 11 ? "день" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "дня" : "дней";
 const imgUrl = s => !s ? "" : /^(https?:|\/|data:)/.test(s) ? s : "/api/img/" + s;
 const waNum = () => String(S.whatsapp || "").replace(/\D/g, "");
@@ -323,8 +324,8 @@ async function pageCatalog(app, params) {
           <label><input type="radio" name="cond" value="" ${!f.cond ? "checked" : ""}>Любое</label>
           <label><input type="radio" name="cond" value="new" ${f.cond === "new" ? "checked" : ""}>${COND.new.label}<small id="cn-new"></small></label>
           <label><input type="radio" name="cond" value="used" ${f.cond === "used" ? "checked" : ""}>${COND.used.label}<small id="cn-used"></small></label></div>
-        <h4>Наличие</h4><div class="seg"><label><input type="radio" name="avail" value="" ${!f.avail ? "checked" : ""}>Все позиции</label><label><input type="radio" name="avail" value="fast" ${f.avail === "fast" ? "checked" : ""}>В наличии и перемещение со склада до ${Math.max(0, ...supLocs().map(l => +l.lead_days || 0)) || 3} дн.</label><label><input type="radio" name="avail" value="in_stock" ${f.avail === "in_stock" ? "checked" : ""}>Только в наличии</label></div>
-        <div style="height:8px"></div><select id="f-loc"><option value="">Любой магазин / склад</option>${ownLocs().map(l => `<option value="${l.id}" ${f.loc == l.id ? "selected" : ""}>${esc(l.city)} — ${LOC_KIND[l.kind].toLowerCase()}</option>`).join("")}</select>
+        <h4>Наличие</h4><div class="avf">${[["", "", "Все товары", "в том числе под заказ"], ["in_stock", "ok", "Есть сейчас", "в магазине или на складе"], ["fast", "sup", `Сейчас или за ${leadMax()} ${dayWord(leadMax())}`, "плюс доставка с регионального склада"]].map(([v, c, t, d]) => `<label class="${c}"><input type="radio" name="avail" value="${v}" ${(f.avail || "") === v ? "checked" : ""}><i></i><span><b>${t}</b><small>${d}</small></span><em id="av-${v || "all"}"></em></label>`).join("")}</div>
+        <label class="avloc"><span>Где забрать</span><select id="f-loc"><option value="">Любой город</option>${ownLocs().map(l => `<option value="${l.id}" ${f.loc == l.id ? "selected" : ""}>${esc(l.city)} — ${LOC_KIND[l.kind].toLowerCase()}</option>`).join("")}</select></label>
         <h4>Категории</h4><div class="tree" id="tree"></div>
         <h4>Цена, ₸</h4><div class="two"><input type="number" id="f-min" placeholder="от" value="${esc(f.min || "")}"><input type="number" id="f-max" placeholder="до" value="${esc(f.max || "")}"></div>
         <button class="btn line-d block sm" style="margin-top:18px" id="f-reset">Сбросить всё</button>
@@ -345,7 +346,7 @@ async function pageCatalog(app, params) {
   $("#f-reset", app).onclick = () => go("/catalog", true);
   $("#f-open", app).onclick = () => $("#filters", app).classList.add("on");
   $("#f-close", app).onclick = () => $("#filters", app).classList.remove("on");
-  const L = { brand: v => brand(v)?.name, model: v => model(v)?.name, gen: v => gen(v)?.name, year: v => v + " г.", cat: v => cat(v)?.name, cond: v => COND[v]?.short, avail: v => v === "fast" ? "В наличии и перемещение со склада" : "В наличии", loc: v => META.locations.find(l => l.id == v)?.city, q: v => "«" + v + "»", min: v => "от " + money(v), max: v => "до " + money(v) };
+  const L = { brand: v => brand(v)?.name, model: v => model(v)?.name, gen: v => gen(v)?.name, year: v => v + " г.", cat: v => cat(v)?.name, cond: v => COND[v]?.short, avail: v => v === "fast" ? `Сейчас или за ${leadMax()} ${dayWord(leadMax())}` : "Есть сейчас", loc: v => META.locations.find(l => l.id == v)?.city, q: v => "«" + v + "»", min: v => "от " + money(v), max: v => "до " + money(v) };
   $("#chips", app).innerHTML = Object.entries(f).filter(([k, v]) => L[k] && v).map(([k, v]) => `<span data-k="${k}">${esc(L[k](v) || v)}</span>`).join("");
   $$("#chips span", app).forEach(s => s.onclick = () => { const p = new URLSearchParams(params); p.delete(s.dataset.k); if (s.dataset.k === "brand") ["model", "gen", "year"].forEach(k => p.delete(k)); if (s.dataset.k === "model") ["gen", "year"].forEach(k => p.delete(k)); p.delete("page"); go("/catalog?" + p, true); });
 
@@ -357,7 +358,7 @@ async function pageCatalog(app, params) {
   const selGroup = c && (c.parent_id ? cat(c.parent_id) : c);
   $("#tree", app).innerHTML = `<a href="#" data-cat="" class="${!f.cat ? "on" : ""}">Все категории<small>${d.total && !f.cat ? d.total : ""}</small></a>` + groups().map(gr => `<a href="#" data-cat="${gr.slug}" class="grp ${f.cat === gr.slug ? "on" : ""}">${esc(gr.name)}<small>${cnt(gr.id) || ""}</small></a>${selGroup?.id === gr.id ? `<div class="subs">${subs(gr.id).map(s => `<a href="#" data-cat="${s.slug}" class="${f.cat === s.slug ? "on" : ""}">${esc(s.name)}<small>${fc[s.id] || ""}</small></a>`).join("")}</div>` : ""}`).join("");
   $$("#tree a", app).forEach(a => a.onclick = e => { e.preventDefault(); set("cat", a.dataset.cat); });
-  $("#cn-new", app).textContent = d.facets.cond?.new || ""; $("#cn-used", app).textContent = d.facets.cond?.used || "";
+  const fa = d.facets.avail || {}; [["all", fa.total], ["in_stock", fa.now], ["fast", fa.fast]].forEach(([k, n]) => { const e = $("#av-" + k, app); if (e) e.textContent = n ?? ""; }); $("#cn-new", app).textContent = d.facets.cond?.new || ""; $("#cn-used", app).textContent = d.facets.cond?.used || "";
   $("#cnt", app).textContent = d.total ? `Найдено: ${d.total}` : "";
   const res = $("#res", app);
   if (!d.items.length) {
