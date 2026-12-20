@@ -237,8 +237,13 @@ async function pageHome(app) {
 
   <section class="s"><div class="wrap">
     <div class="sh rv"><div><div class="eyebrow">Марки и модели</div><h2>Выберите автомобиль</h2></div><p>Все модели и поколения Hyundai и Kia. Оригинальные детали из Южной Кореи — если нужной нет в каталоге, подберём по VIN.</p></div>
-    <div class="brands">${META.brands.map(b => `<div class="bcard rv"><h3>${esc(b.name)} <a href="/catalog?brand=${b.slug}" data-link>Все детали</a></h3><div class="sub">${modelsOf(b.id).length} моделей</div>
-      <div class="mlist">${modelsOf(b.id).map(m => `<a href="/catalog?brand=${b.slug}&model=${m.slug}" data-link>${esc(m.name)}<small>${(n => n + " " + (n % 10 === 1 && n % 100 !== 11 ? "поколение" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "поколения" : "поколений"))(gensOf(m.id).length)}<br>${modelYears(m.id)}</small></a>`).join("")}</div></div>`).join("") || `<div class="empty">Справочник моделей загружается…</div>`}</div>
+    <div class="brands">${META.brands.map(b => { const ms = modelsOf(b.id), top = [...ms].sort((x, y) => countIn(null, y.id) - countIn(null, x.id)).slice(0, 8).filter(m => countIn(null, m.id) > 0);
+      const row = m => { const n = countIn(null, m.id); return `<a href="/catalog?brand=${b.slug}&model=${m.slug}" data-link data-mn="${esc(m.name.toLowerCase())}"><b>${esc(m.name)}</b><small>${modelYears(m.id)}</small><em>${n ? n.toLocaleString("ru-RU") : ""}</em></a>`; };
+      return `<div class="bcard rv"><h3>${esc(b.name)} <a href="/catalog?brand=${b.slug}" data-link>Все детали</a></h3><div class="sub">${ms.length} ${ms.length % 10 === 1 && ms.length % 100 !== 11 ? "модель" : [2, 3, 4].includes(ms.length % 10) && ![12, 13, 14].includes(ms.length % 100) ? "модели" : "моделей"}${(t => t ? " · " + t.toLocaleString("ru-RU") + " деталей" : "")(ms.reduce((a, m) => a + countIn(null, m.id), 0))}</div>
+      <div class="msearch"><input type="search" placeholder="Найти модель ${esc(b.name)}…" data-msearch autocomplete="off"></div>
+      ${top.length ? `<div class="mtop"><div class="mlab">Популярные</div><div class="mchips">${top.map(m => `<a href="/catalog?brand=${b.slug}&model=${m.slug}" data-link>${esc(m.name)}</a>`).join("")}</div></div>` : ""}
+      <details class="mall"><summary>Все модели ${esc(b.name)} <span>${ms.length}</span></summary><div class="mlist">${ms.map(row).join("")}</div></details>
+      <div class="mlist mres" hidden></div></div>`; }).join("") || `<div class="empty">Справочник моделей загружается…</div>`}</div>
   </div></section>
 
   <section class="s white"><div class="wrap">
@@ -287,6 +292,9 @@ async function pageHome(app) {
       <div class="fld"><label>Комментарий</label><input name="text" placeholder="Модель, год, какая деталь нужна"></div><button class="btn light block">Перезвоните мне</button></form></div>
   </div></section>`;
   bindFinder(app); bindCar(app);
+  $$("[data-msearch]", app).forEach(inp => inp.oninput = () => { const card = inp.closest(".bcard"), q = inp.value.trim().toLowerCase(), res = $(".mres", card);
+    $(".mtop", card)?.toggleAttribute("hidden", !!q); $(".mall", card).toggleAttribute("hidden", !!q); res.hidden = !q;
+    if (q) { const hits = $$(".mall .mlist a", card).filter(x => x.dataset.mn.replace(/[\s-]/g, "").includes(q.replace(/[\s-]/g, ""))); res.innerHTML = hits.map(x => x.outerHTML).join("") || `<div class="mnone">Модель не найдена — <a href="/vin" data-link>подберём по VIN</a></div>`; } });
   const f = $("#cb-inline", app); armForm(f);
   f.onsubmit = e => { e.preventDefault(); sendForm(f, "/leads", { ...formData(f), kind: "callback" }, () => { f.outerHTML = okBox("Заявка принята", "Перезвоним в ближайшее рабочее время."); }); };
   $$("[data-scroll]", app).forEach(a => a.onclick = e => { e.preventDefault(); $("#find").scrollIntoView({ behavior: "smooth", block: "center" }); });

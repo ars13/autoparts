@@ -457,3 +457,26 @@ footer .bottom{border-top:1px solid var(--g3);margin-top:44px;padding-top:20px;f
 .avloc span{display:block;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
 .avloc select{width:100%}
 .pc .av:not(.sup):not(.req){color:#16794a}
+/* Карточка марки: поиск, популярные, «Все модели» */
+.msearch input{width:100%;padding:12px 14px 12px 40px;border:1px solid var(--line);border-radius:12px;font:inherit;font-size:15px;background:#f7f7f5 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' fill='none' stroke='%23707379' stroke-width='2' viewBox='0 0 24 24'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") 13px center no-repeat}
+.msearch input:focus{outline:none;border-color:var(--ink);background-color:#fff}
+.mtop{margin-top:16px}
+.mlab{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+.mchips{display:flex;flex-wrap:wrap;gap:6px}
+.mchips a{padding:8px 13px;border:1px solid var(--line);border-radius:999px;font-weight:700;font-size:14px;transition:.2s}
+.mchips a:hover{border-color:var(--ink);background:var(--ink);color:#fff}
+.mall{margin-top:16px;border-top:1px solid var(--line)}
+.mall summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:14px 0 4px;font-weight:700;font-size:15px}
+.mall summary::-webkit-details-marker{display:none}
+.mall summary span{color:var(--muted);font-weight:600;font-size:13px}
+.mall summary:after{content:"";margin-left:auto;width:9px;height:9px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg) translateY(-3px);transition:transform .25s}
+.mall[open] summary:after{transform:rotate(-135deg) translateY(-2px)}
+.mall .mlist,.mres{margin-top:6px}
+.mlist a{display:grid;grid-template-columns:1fr auto;grid-template-rows:auto auto;column-gap:10px;align-items:center}
+.mlist a b{font-weight:700}
+.mlist a small{grid-column:1;grid-row:2;text-align:left;font-size:12px}
+.mlist a em{grid-column:2;grid-row:1/3;font-style:normal;font-size:12.5px;font-weight:600;color:var(--muted)}
+.mres{margin-top:12px}
+.mnone{padding:14px 0;color:var(--muted);font-size:14px}
+.mnone a{color:var(--ink);font-weight:700;border-bottom:1px solid currentColor}
+@media(max-width:700px){.mall .mlist,.mres{grid-template-columns:1fr 1fr;column-gap:14px}.mlist a{padding:10px 0}}
