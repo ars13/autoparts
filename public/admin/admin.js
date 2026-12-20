@@ -557,9 +557,9 @@ function parse1c(rows) {
   return { items, whs: whs.length ? whs : [""] };
 }
 function sync1cPanel() {
-  return `<div class="pnl" id="s1c"><h3>Остатки из 1С (Excel)</h3>
-    <p class="note" style="font-size:14px">Загружайте отчёт «Свободный остаток на складе» из 1С как есть, в формате .xlsx. Сайт сам найдёт колонки Артикул, Номенклатура, Остаток и Цену. Он обновит цены и наличие у уже загруженных товаров, а новые добавит. Модель и категорию сайт определит по названию; ошибки потом можно исправить в карточке.</p>
-    <label class="drop" id="drop1c"><input type="file" accept=".xlsx" hidden id="f1c"><b>Выберите файл .xlsx из 1С</b> или перетащите сюда</label><div id="p1c"></div></div>`;
+  return `<div class="pnl" id="s1c"><h3>Загрузка остатков из Excel</h3>
+    <p class="note" style="font-size:14px">Загружайте файл остатков в формате .xlsx как есть — например, отчёт «Свободный остаток на складе». Сайт сам найдёт колонки Артикул, Номенклатура, Остаток и Цену. Он обновит цены и наличие у уже загруженных товаров, а новые добавит. Модель и категорию сайт определит по названию; ошибки потом можно исправить в карточке.</p>
+    <label class="drop" id="drop1c"><input type="file" accept=".xlsx" hidden id="f1c"><b>Выберите файл Excel (.xlsx)</b> или перетащите сюда</label><div id="p1c"></div></div>`;
 }
 function bindSync1c(m) {
   const d = $("#drop1c", m); d.ondragover = e => { e.preventDefault(); d.style.borderColor = "#000"; }; d.ondrop = e => { e.preventDefault(); go(e.dataTransfer.files[0]); };
@@ -574,11 +574,11 @@ function bindSync1c(m) {
     const noModel = orig.filter(i => !i.model_id).length, byCode = orig.filter(i => i.by_code && i.model_id).length, cats = {};
     orig.forEach(i => { const n = C(i.category_id)?.name || "—"; cats[n] = (cats[n] || 0) + 1; });
     box.innerHTML = `<div style="margin-top:14px"><p><b>${items.length}</b> позиций в файле · оригинальных номеров Hyundai/Kia: <b>${orig.length}</b> · <span style="color:var(--err)">не похожих на оригинал: ${non.length}</span></p>
-      <div class="g2"><div>${res.whs.map((w, i) => `<div class="fld"><label>Склад 1С «${esc(w || "без названия")}» → наш склад</label><select data-wh="${i}">${own().map(l => `<option value="${l.id}" ${String(map[w] || "") === String(l.id) ? "selected" : ""}>${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</option>`).join("")}</select></div>`).join("")}
+      <div class="g2"><div>${res.whs.map((w, i) => `<div class="fld"><label>Склад из файла «${esc(w || "без названия")}» → наш склад</label><select data-wh="${i}">${own().map(l => `<option value="${l.id}" ${String(map[w] || own().find(x => x.kind === "warehouse")?.id || "") === String(l.id) ? "selected" : ""}>${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</option>`).join("")}</select></div>`).join("")}
         <div class="fld"><label>Качество</label><select id="q1c"><option value="new">Новый оригинал (все позиции файла)</option></select></div>
         <div class="fld"><label>Новые товары</label><select id="st1c"><option value="active">Сразу показать на сайте</option><option value="hidden">Скрыть до проверки</option></select></div></div>
       <div><label class="ck"><input type="checkbox" id="skipnon" checked>Не загружать позиции с неоригинальными артикулами (масла, шины, аксессуары сторонних брендов)</label>
-        <label class="ck" style="margin-top:8px"><input type="checkbox" id="zero" checked>Товары из прошлых выгрузок 1С, которых нет в этом файле, перевести в «под заказ» на этом складе</label>
+        <label class="ck" style="margin-top:8px"><input type="checkbox" id="zero" checked>Товары из прошлых загрузок Excel, которых нет в этом файле, перевести в «под заказ» на этом складе</label>
         <label class="ck" style="margin-top:8px"><input type="checkbox" id="skip0">Не добавлять новые позиции с нулевым остатком</label>
         <p class="note">Модель определена по названию или коду в артикуле у ${orig.length - noModel} из ${orig.length}${byCode ? ` (по коду артикула — ${byCode}, например N9 = Tucson NX4)` : ""}. Совместимость у всех будет «не подтверждена» — покупатель увидит просьбу уточнить по VIN. Модель не определилась у ${noModel}: у них в карточке будет «модель не указана», и в подборе по авто они не попадут. Это можно поправить позже.</p></div></div>
       <details style="margin:6px 0 12px"><summary class="lnk">Категории (${Object.keys(cats).length}) и неоригинальные позиции (${non.length})</summary>
