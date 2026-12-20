@@ -277,6 +277,15 @@ async function pageHome(app) {
     ${deliveryGrid()}
   </div></section>
 
+  <section class="s white pr-light"><div class="wrap">
+    <div class="principle">
+      <div class="big rv"><div class="eyebrow">Наш принцип</div><h3 style="margin-top:16px">Только оригинал.<br>Никаких аналогов.</h3><p>Мы продаём исключительно оригинальные запчасти Hyundai и Kia. В каждой карточке сразу видно, какую деталь вы покупаете.</p></div>
+      <div class="qcard rv"><span class="n">01</span>${qBadge("new")}<h4>Новый оригинал</h4><p>${COND.new.text}</p></div>
+      <div class="qcard rv"><span class="n">02</span>${qBadge("used")}<h4>Оригинал с автомобиля</h4><p>${COND.used.text}</p></div>
+    </div>
+    <div class="no-analogs rv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>Аналоги, копии, неоригинальные заменители и сторонние бренды мы не продаём и не показываем в каталоге.</div>
+  </div></section>
+
   <section class="s dark" id="contact"><div class="wrap contact">
     <div class="rv"><div class="eyebrow">Контакты</div><h2>Поможем подобрать оригинальную деталь</h2>
       <a class="ph" href="${tel()}">${esc(S.phone)}</a>
@@ -285,15 +294,6 @@ async function pageHome(app) {
     <div class="panel rv"><h3>Обратный звонок</h3><p class="hint">Оставьте номер — перезвоним и поможем с подбором.</p>
       <form id="cb-inline">${hp()}<div class="row2"><div class="fld"><label>Имя</label><input name="name"></div><div class="fld"><label>Телефон *</label><input name="phone" type="tel" placeholder="+7" required></div></div>
       <div class="fld"><label>Комментарий</label><input name="text" placeholder="Модель, год, какая деталь нужна"></div><button class="btn light block">Перезвоните мне</button></form></div>
-  </div></section>
-
-  <section class="s dark"><div class="wrap">
-    <div class="principle">
-      <div class="big rv"><div class="eyebrow">Наш принцип</div><h3 style="margin-top:16px">Только оригинал.<br>Никаких аналогов.</h3><p>Мы продаём исключительно оригинальные запчасти Hyundai и Kia. В каждой карточке сразу видно, какую деталь вы покупаете.</p></div>
-      <div class="qcard rv"><span class="n">01</span>${qBadge("new")}<h4>Новый оригинал</h4><p>${COND.new.text}</p></div>
-      <div class="qcard rv"><span class="n">02</span>${qBadge("used")}<h4>Оригинал с автомобиля</h4><p>${COND.used.text}</p></div>
-    </div>
-    <div class="no-analogs rv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>Аналоги, копии, неоригинальные заменители и сторонние бренды мы не продаём и не показываем в каталоге.</div>
   </div></section>`;
   bindFinder(app); bindCar(app);
   $$("[data-msearch]", app).forEach(inp => inp.oninput = () => { const card = inp.closest(".bcard"), q = inp.value.trim().toLowerCase(), res = $(".mres", card);

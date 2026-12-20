@@ -492,3 +492,13 @@ svg.car .rim{fill:none;stroke:rgba(255,255,255,.55);stroke-width:1.4;stroke-line
 svg.car .wh:hover .tyre{fill:#232427}svg.car .wh:hover .rim{stroke:#fff}
 .s.dark + .s.dark{border-top:1px solid rgba(255,255,255,.07)}
 .hero .wm{right:4%;width:min(34vw,440px);height:auto;aspect-ratio:1/1;opacity:.06;object-fit:contain}
+/* «Наш принцип» на светлом фоне */
+.pr-light .principle .big{background:var(--ink);border-color:var(--ink);color:#fff}
+.pr-light .principle .big p{color:#b9bbc0}
+.pr-light .qcard{background:#fff;border-color:var(--line)}
+.pr-light .qcard:hover{background:#fafaf8;border-color:#cfcdc8}
+.pr-light .qcard p,.pr-light .qcard .n{color:var(--muted)}
+.pr-light .no-analogs{border-color:#cfcdc8;color:var(--ink-2);background:#fff}
+/* Заголовок hero: STORE сплошным серым вместо контура (контур давал «кривые» стыки букв) */
+.hero h1 span{color:#6f7277;-webkit-text-stroke:0}
+footer.ft{border-top:1px solid rgba(255,255,255,.08)}
