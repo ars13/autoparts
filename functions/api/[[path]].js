@@ -311,7 +311,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     let m;
     if (path === "/meta" && M === "GET") {
       const [r, s, c] = await Promise.all([refs(db), db.prepare("SELECT key, value FROM settings").all(), db.prepare("SELECT category_id c, model_id m, COUNT(*) n FROM parts WHERE status='active' GROUP BY category_id, model_id").all()]);
-      return json({ ...r, settings: Object.fromEntries(s.results.filter(x => !/^(feed_|avito_|drom_|mig_|api_)/.test(x.key)).map(x => [x.key, x.value])), counts: c.results }, 200, { "cache-control": "public, max-age=30" });
+      return json({ ...r, settings: Object.fromEntries(s.results.filter(x => !/^(feed_|avito_|drom_|mig_|api_|sup_|import_)/.test(x.key)).map(x => [x.key, x.value])), counts: c.results }, 200, { "cache-control": "public, max-age=30" });
     }
     if (path === "/parts" && M === "GET") return json(await listParts(db, url.searchParams, false));
     if ((m = path.match(/^\/parts\/(\d+)$/)) && M === "GET") {
