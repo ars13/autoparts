@@ -77,7 +77,7 @@ function card(p) {
       <div class="oem">${p.oem ? "OEM " + esc(p.oem) : "&nbsp;"}</div>
       <a href="${partUrl(p)}" data-link class="tt">${esc(p.title)}</a>
       <div class="car">${esc(carLabel(p))}</div>
-      ${p.qty_total > 0 ? `<div class="av">В наличии: ${esc(own.slice(0, 2).join(", "))}${own.length > 2 ? " +" + (own.length - 2) : ""}</div>` : p.sup_qty > 0 ? `<div class="av sup">Под заказ · ${ld ? ld + " " + dayWord(ld) : "быстро"}</div>` : `<div class="av req">Под заказ — уточняйте</div>`}
+      ${p.qty_total > 0 ? `<div class="av">В наличии: ${esc(own.slice(0, 2).join(", "))}${own.length > 2 ? " +" + (own.length - 2) : ""}</div>` : p.sup_qty > 0 ? `<div class="av sup">Перемещение со склада в магазин${ld ? " " + ld + " " + dayWord(ld) : ""}</div>` : `<div class="av req">Под заказ — уточняйте</div>`}
       <div class="ft"><div class="price ${p.price ? "" : "req"}">${p.price ? money(p.price) : "Цена по запросу"}</div>
       <button class="add ${cart.has(p.id) ? "in" : ""}" data-add="${p.id}">${cart.has(p.id) ? "В корзине" : "Заказать"}</button></div>
     </div></article>`;
@@ -322,7 +322,7 @@ async function pageCatalog(app, params) {
           <label><input type="radio" name="cond" value="" ${!f.cond ? "checked" : ""}>Любое</label>
           <label><input type="radio" name="cond" value="new" ${f.cond === "new" ? "checked" : ""}>${COND.new.label}<small id="cn-new"></small></label>
           <label><input type="radio" name="cond" value="used" ${f.cond === "used" ? "checked" : ""}>${COND.used.label}<small id="cn-used"></small></label></div>
-        <h4>Наличие</h4><div class="seg"><label><input type="radio" name="avail" value="" ${!f.avail ? "checked" : ""}>Все позиции</label><label><input type="radio" name="avail" value="fast" ${f.avail === "fast" ? "checked" : ""}>В наличии и под заказ до ${Math.max(0, ...supLocs().map(l => +l.lead_days || 0)) || 3} дн.</label><label><input type="radio" name="avail" value="in_stock" ${f.avail === "in_stock" ? "checked" : ""}>Только в наличии</label></div>
+        <h4>Наличие</h4><div class="seg"><label><input type="radio" name="avail" value="" ${!f.avail ? "checked" : ""}>Все позиции</label><label><input type="radio" name="avail" value="fast" ${f.avail === "fast" ? "checked" : ""}>В наличии и перемещение со склада до ${Math.max(0, ...supLocs().map(l => +l.lead_days || 0)) || 3} дн.</label><label><input type="radio" name="avail" value="in_stock" ${f.avail === "in_stock" ? "checked" : ""}>Только в наличии</label></div>
         <div style="height:8px"></div><select id="f-loc"><option value="">Любой магазин / склад</option>${ownLocs().map(l => `<option value="${l.id}" ${f.loc == l.id ? "selected" : ""}>${esc(l.city)} — ${LOC_KIND[l.kind].toLowerCase()}</option>`).join("")}</select>
         <h4>Категории</h4><div class="tree" id="tree"></div>
         <h4>Цена, ₸</h4><div class="two"><input type="number" id="f-min" placeholder="от" value="${esc(f.min || "")}"><input type="number" id="f-max" placeholder="до" value="${esc(f.max || "")}"></div>
@@ -344,7 +344,7 @@ async function pageCatalog(app, params) {
   $("#f-reset", app).onclick = () => go("/catalog", true);
   $("#f-open", app).onclick = () => $("#filters", app).classList.add("on");
   $("#f-close", app).onclick = () => $("#filters", app).classList.remove("on");
-  const L = { brand: v => brand(v)?.name, model: v => model(v)?.name, gen: v => gen(v)?.name, year: v => v + " г.", cat: v => cat(v)?.name, cond: v => COND[v]?.short, avail: v => v === "fast" ? "В наличии и под заказ" : "В наличии", loc: v => META.locations.find(l => l.id == v)?.city, q: v => "«" + v + "»", min: v => "от " + money(v), max: v => "до " + money(v) };
+  const L = { brand: v => brand(v)?.name, model: v => model(v)?.name, gen: v => gen(v)?.name, year: v => v + " г.", cat: v => cat(v)?.name, cond: v => COND[v]?.short, avail: v => v === "fast" ? "В наличии и перемещение со склада" : "В наличии", loc: v => META.locations.find(l => l.id == v)?.city, q: v => "«" + v + "»", min: v => "от " + money(v), max: v => "до " + money(v) };
   $("#chips", app).innerHTML = Object.entries(f).filter(([k, v]) => L[k] && v).map(([k, v]) => `<span data-k="${k}">${esc(L[k](v) || v)}</span>`).join("");
   $$("#chips span", app).forEach(s => s.onclick = () => { const p = new URLSearchParams(params); p.delete(s.dataset.k); if (s.dataset.k === "brand") ["model", "gen", "year"].forEach(k => p.delete(k)); if (s.dataset.k === "model") ["gen", "year"].forEach(k => p.delete(k)); p.delete("page"); go("/catalog?" + p, true); });
 
@@ -390,7 +390,7 @@ async function pageProduct(app, id) {
       ${p.oem ? `<div class="oemline">OEM-артикул <b id="oem" title="Скопировать">${esc(p.oem)}</b></div>` : ""}
       <div class="buy">
         <div class="price ${p.price ? "" : "req"}">${p.price ? money(p.price) : "Цена по запросу"}</div>
-        <div class="stock">${own.filter(l => p.stock[l.id] > 0).map(l => `<div class="stock-row"><span>${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</span><b class="y">${p.stock[l.id]} шт.</b></div>`).join("")}${sups.map(l => `<div class="stock-row"><span>Региональный склад · ${esc(l.city)}</span><b>под заказ${+l.lead_days ? ", " + l.lead_days + " " + dayWord(+l.lead_days) : ""}</b></div>`).join("")}${!p.qty_total && !sups.length ? `<div class="stock-row"><span>Наличие</span><b>Под заказ — уточнит менеджер</b></div>` : ""}</div>
+        <div class="stock">${own.filter(l => p.stock[l.id] > 0).map(l => `<div class="stock-row"><span>${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</span><b class="y">${p.stock[l.id]} шт.</b></div>`).join("")}${sups.map(l => `<div class="stock-row"><span>Региональный склад · ${esc(l.city)}</span><b>перемещение в магазин${+l.lead_days ? " " + l.lead_days + " " + dayWord(+l.lead_days) : ""}</b></div>`).join("")}${!p.qty_total && !sups.length ? `<div class="stock-row"><span>Наличие</span><b>Под заказ — уточнит менеджер</b></div>` : ""}</div>
         <div class="acts"><button class="btn" id="order">Заказать</button><button class="btn line-d" id="compat">Уточнить совместимость</button>
           <a class="btn wa" target="_blank" rel="noopener" href="${wa(`Здравствуйте! Интересует: ${p.title}\nOEM: ${p.oem || "—"}\n${abs(partUrl(p))}`)}">Спросить в WhatsApp</a></div>
       </div>
