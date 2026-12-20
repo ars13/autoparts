@@ -551,8 +551,9 @@ function parse1c(rows) {
     if (!a && !nm) continue;
     if (a && !nm && !unit) { wh = a; if (!whs.includes(a)) whs.push(a); continue; } // строка-заголовок склада
     if (!nm || /^итого/i.test(a)) continue;
-    const nums = r.slice(cQ >= 0 ? cQ : (cU >= 0 ? cU + 1 : cN + 1)).filter(x => typeof x === "number");
-    items.push({ oem: a, raw: nm, title: nice(nm), qty: Math.max(0, Math.floor(nums[0] || 0)), price: Math.round(nums[1] || 0), wh, orig: OEM_RE.test(a.replace(/[\s-]/g, "").toUpperCase()) });
+    // Остаток и цена берутся строго по колонкам: пустой остаток = 0 (цена не должна «съезжать» в остаток)
+    const qc = cQ >= 0 ? cQ : (cU >= 0 ? cU + 1 : cN + 1), num = v => typeof v === "number" ? v : +String(v ?? "").replace(/\s/g, "").replace(",", ".") || 0;
+    items.push({ oem: a, raw: nm, title: nice(nm), qty: Math.max(0, Math.floor(num(r[qc]))), price: Math.round(num(r[qc + 1])), wh, orig: OEM_RE.test(a.replace(/[\s-]/g, "").toUpperCase()) });
   }
   return { items, whs: whs.length ? whs : [""] };
 }
