@@ -445,11 +445,13 @@ async function admin(path, M, request, url, db, user, env) {
       const L = +loc, LOC = R.locations.find(l => l.id === L); if (!LOC) return err("Выберите склад для загрузки");
       if (LOC.kind === "supplier") return await supplierImport(db, R, rows, L, tag, status);
       const chunk = []; for (const r of rows) { const p = await partIn(db, { ...r, condition: "new", stock: { [L]: r.qty }, status }, R); if (p.title && p.oem_norm) chunk.push({ p, qty: Math.max(0, Math.floor(+r.qty || 0)) }); }
+      { const uniq = dedupe(chunk, L); chunk.length = 0; chunk.push(...uniq); }
       const norms = [...new Set(chunk.map(x => x.p.oem_norm))];
       const ex = norms.length ? (await db.prepare(`SELECT id, oem_norm, stock FROM parts WHERE condition='new' AND oem_norm IN (${norms.map(() => "?").join(",")})`).bind(...norms).all()).results : [];
       const st = [];
       for (const { p, qty } of chunk) {
         const hit = ex.find(e => e.oem_norm === p.oem_norm);
+        if (hit && !hit.id) continue;
         if (hit) {
           const s = JSON.parse(hit.stock || "{}"); if (qty > 0) s[L] = qty; else delete s[L];
           const { own: tot, sup } = split(s, R.locations);
@@ -787,6 +789,18 @@ async function avitoAdmin(path, M, request, url, db, env, can, deny) {
 }
 
 // ---------- прайс поставщика: «под заказ» с его склада ----------
+// Один артикул несколько раз в файле (в разных группах) — складываем остаток в одну позицию, иначе D1 получает пустой id
+function dedupe(chunk, L) {
+  const m = new Map();
+  for (const x of chunk) {
+    const k = x.p.oem_norm, f = k && m.get(k);
+    if (!f) { m.set(k || Symbol(), x); continue; }
+    f.qty = (f.qty || 0) + (x.qty || 0); f.p.stock = JSON.stringify({ [L]: f.qty });
+    if (f.p.sup_qty > 0) f.p.sup_qty = f.qty; else f.p.qty_total = f.qty;
+    if (f.p.qty_total > 0) f.p.availability = "in_stock";
+  }
+  return [...m.values()];
+}
 // Наценка склада поставщика: своя у склада, иначе общая (settings.sup_markup)
 async function supMarkup(db, L) {
   const l = await db.prepare("SELECT markup FROM locations WHERE id=?").bind(L).first();
@@ -796,11 +810,13 @@ async function supMarkup(db, L) {
 async function supplierImport(db, R, rows, L, tag, status) {
   const mk = await supMarkup(db, L), salePrice = cost => cost > 0 ? (mk ? Math.round(cost * (1 + mk / 100) / 100) * 100 : Math.round(cost)) : 0; // по умолчанию — цена из прайса
   const chunk = []; for (const r of rows) { const p = await partIn(db, { ...r, price: 0, condition: "new", stock: { [L]: r.qty }, status }, R); if (p.title && p.oem_norm) chunk.push({ p, qty: Math.max(0, Math.floor(+r.qty || 0)), cost: Math.max(0, Math.round(+r.price || 0)) }); }
+  const uniq = dedupe(chunk, L); chunk.length = 0; chunk.push(...uniq);
   const norms = [...new Set(chunk.map(x => x.p.oem_norm))];
   const ex = norms.length ? (await db.prepare(`SELECT id, oem_norm, stock, price, price_src FROM parts WHERE condition='new' AND oem_norm IN (${norms.map(() => "?").join(",")})`).bind(...norms).all()).results : [];
   const st = []; let added = 0, updated = 0;
   for (const { p, qty, cost } of chunk) {
     const hit = ex.find(e => e.oem_norm === p.oem_norm);
+    if (hit && !hit.id) continue;
     if (hit) {
       const s = JSON.parse(hit.stock || "{}"); if (qty > 0) s[L] = qty; else delete s[L];
       const { own, sup } = split(s, R.locations), keep = hit.price_src && hit.price_src !== "sup" && hit.price > 0;

@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 const mod = await import(path.resolve("functions/api/[[path]].js"));
 const sql = new DatabaseSync(process.env.DBFILE || ":memory:");
 const conv = v => v === undefined ? null : v;
-class Stmt { constructor(q, a = []) { this.q = q; this.a = a; } bind(...a) { return new Stmt(this.q, a.map(conv)); }
+class Stmt { constructor(q, a = []) { this.q = q; this.a = a; } bind(...a) { if (a.some(v => v === undefined)) throw new Error("D1_TYPE_ERROR: Type 'undefined' not supported (dev shim)"); return new Stmt(this.q, a.map(conv)); }
   async all() { return { results: sql.prepare(this.q).all(...this.a) }; }
   async first() { return sql.prepare(this.q).get(...this.a) ?? null; }
   async run() { sql.prepare(this.q).run(...this.a); return { success: true }; } }
