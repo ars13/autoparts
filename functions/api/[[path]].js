@@ -22,7 +22,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hits (ip TEXT, ts INTEGER)`,
 ];
 let ready = false;
-const SCHEMA_V = "6";
+const SCHEMA_V = "7";
 async function init(db) {
   if (ready) return;
   // Быстрый путь: схема актуальна — один запрос (лимит запросов к D1 на бесплатном тарифе)
@@ -33,6 +33,7 @@ async function init(db) {
   else await splitModels(db);
   await addColumns(db);
   await addConsumables(db);
+  await linkByCode(db);
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_v', ?)").bind(SCHEMA_V).run();
   ready = true;
 }
@@ -87,6 +88,23 @@ async function splitModels(db) {
   const kia = await db.prepare("SELECT id FROM brands WHERE slug='kia'").first();
   if (kia) { const order = ["K5", "Optima", "K3", "Cerato", "K7", "K8", "Sportage", "Sorento", "Seltos", "Carnival", "Mohave"]; await db.batch(order.map((n, i) => db.prepare("UPDATE models SET sort=? WHERE brand_id=? AND name=?").bind(i, kia.id, n))); }
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('mig_split_models','1')").run();
+}
+
+// Код автомобиля в оригинальном номере Hyundai/Kia (6-й и 7-й символы): 86511-N9000 → N9 = Tucson NX4.
+// Только проверенные коды; неизвестные не угадываем.
+const OEM_CODES = { N9: ["Tucson", "NX4"], N7: ["Tucson", "NX4"], D3: ["Tucson", "TL"], D7: ["Tucson", "TL"], L1: ["Sonata", "DN8"], C1: ["Sonata", "LF"], AA: ["Elantra", "CN7"], F2: ["Elantra", "AD"], S1: ["Santa Fe", "TM"], "2W": ["Santa Fe", "DM"], P6: ["Santa Fe", "MX5"], S8: ["Palisade", "LX2"], P9: ["Palisade", "LX3"], G8: ["Grandeur", "IG"], J9: ["Kona", "OS"], BE: ["Kona", "SX2"], CG: ["Staria", "US4"], F1: ["Sportage", "QL"], P1: ["Sportage", "NQ5"], P2: ["Sorento", "MQ4"], C5: ["Sorento", "UM"], Q5: ["Seltos", "SP2"], L2: ["K5", "DL3"], L3: ["K5", "DL3"], D4: ["Optima", "JF"], R0: ["Carnival", "KA4"], A9: ["Carnival", "YP"], F6: ["K7", "YG"], "2J": ["Mohave", "HM"] };
+const CODES_V = "2";
+// Привязка товаров без модели (или без поколения) к модели/поколению по коду в артикуле. Один раз на версию списка кодов.
+async function linkByCode(db) {
+  if ((await db.prepare("SELECT value FROM settings WHERE key='mig_oem_codes'").first())?.value === CODES_V) return;
+  const gens = (await db.prepare("SELECT g.id gid, g.name gname, m.id mid, m.name mname, m.brand_id bid FROM generations g JOIN models m ON m.id=g.model_id").all()).results;
+  const st = [];
+  for (const [code, [mn, gn]] of Object.entries(OEM_CODES)) {
+    const g = gens.find(x => x.mname === mn && x.gname === gn); if (!g) continue;
+    st.push(db.prepare("UPDATE parts SET brand_id=?, model_id=?, generation_id=? WHERE length(oem_norm)>=10 AND substr(oem_norm,1,5) GLOB '[0-9][0-9][0-9][0-9][0-9]' AND upper(substr(oem_norm,6,2))=? AND (model_id IS NULL OR (model_id=? AND generation_id IS NULL))").bind(g.bid, g.mid, g.gid, code, g.mid));
+  }
+  if (st.length) await db.batch(st);
+  await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('mig_oem_codes', ?)").bind(CODES_V).run();
 }
 
 // Новые поля товара для площадок (Авито, Дром)
