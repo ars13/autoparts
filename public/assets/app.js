@@ -1,5 +1,6 @@
 // AUTO PARTS STORE — витрина
 import { COND, LOC_KIND, COUNTRIES, icon } from "./consts.js";
+import { placeholder } from "./ph.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -72,7 +73,7 @@ const catIcon = p => { const c = cat(p.category_id), g = c && (c.parent_id ? cat
 function card(p) {
   const img = (p.images || [])[0], own = ownLocs().filter(l => (p.stock || {})[l.id] > 0).map(l => l.city), ld = leadDays(p);
   return `<article class="pc">
-    <a href="${partUrl(p)}" data-link class="ph">${img ? `<img loading="lazy" src="${esc(imgUrl(img))}" alt="${esc(p.title)}">` : catIcon(p)}${qBadge(p.condition)}</a>
+    <a href="${partUrl(p)}" data-link class="ph">${img ? `<img loading="lazy" src="${esc(imgUrl(img))}" alt="${esc(p.title)}">` : placeholder(p, cat, catIcon(p))}${qBadge(p.condition)}</a>
     <div class="bd">
       <div class="oem">${p.oem ? "OEM " + esc(p.oem) : "&nbsp;"}</div>
       <a href="${partUrl(p)}" data-link class="tt">${esc(p.title)}</a>
@@ -381,7 +382,7 @@ async function pageProduct(app, id) {
   const own = ownLocs(), sups = supLocs().filter(l => (p.stock || {})[l.id] > 0);
   app.innerHTML = `<section class="page-hd" style="padding:22px 0"><div class="wrap"><div class="crumbs"><a href="/" data-link>Главная</a> / <a href="/catalog" data-link>Каталог</a>${gr ? ` / <a href="/catalog?cat=${gr.slug}" data-link>${esc(gr.name)}</a>` : ""}${c ? ` / <a href="/catalog?cat=${c.slug}" data-link>${esc(c.name)}</a>` : ""}</div></div></section>
   <div class="wrap"><div class="prod">
-    <div class="gal"><div class="main" id="gmain">${imgs[0] ? `<img src="${esc(imgUrl(imgs[0]))}" alt="${esc(p.title)}">` : catIcon(p)}</div>
+    <div class="gal"><div class="main" id="gmain">${imgs[0] ? `<img src="${esc(imgUrl(imgs[0]))}" alt="${esc(p.title)}">` : placeholder(p, cat, catIcon(p), true)}</div>
       ${imgs.length > 1 ? `<div class="th">${imgs.map((s, i) => `<img src="${esc(imgUrl(s))}" class="${i ? "" : "on"}" alt="">`).join("")}</div>` : ""}
       ${p.description ? `<div class="desc">${esc(p.description)}</div>` : ""}</div>
     <div class="pinfo">
