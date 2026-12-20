@@ -348,6 +348,8 @@ async function imp(m) {
     <div class="bar"><button class="btn sm line-d" id="tpl">Скачать шаблон</button><select id="mode"><option value="upsert">Обновить цены и наличие по OEM, новые — добавить</option><option value="add">Только добавить все строки</option></select></div>
     <label class="drop" id="drop"><input type="file" accept=".csv,text/csv" hidden id="cf"><b>Выберите CSV-файл</b> или перетащите сюда</label><div id="prev"></div></div>
   <div class="pnl"><h3>Экспорт</h3><p class="note" style="font-size:14px">Весь каталог в CSV — открывается в Excel.</p><button class="btn sm" id="exp">Скачать каталог</button></div>`;
+  m.querySelector("h1").insertAdjacentHTML("afterend", sync1cPanel() + photoBulkPanel());
+  bindSync1c(m); bindPhotoBulk(m);
   $("#tpl").onclick = () => download("shablon-tovarov.csv", toCSV([H, ["Капот Hyundai Tucson NX4", "66400-N9000", "Hyundai", "Tucson", "NX4", "", "", "Капоты", "Новый", "250000", ...own().map(() => ""), "Оригинал, Корея", "", "да"]]));
   $("#exp").onclick = async () => { const d = await api("/export"); download("katalog.csv", toCSV([["ID", ...H, "Статус"], ...d.map(p => [p.id, p.title, p.oem, B(p.brand_id)?.name, Mo(p.model_id)?.name, G(p.generation_id)?.name, p.year_from, p.year_to, C(p.category_id)?.name, p.condition === "used" ? "Б/у" : "Новый", p.price, ...own().map(l => p.stock[l.id] || 0), p.description, p.images.filter(x => /^https?:/.test(x)).join(" "), p.compat_verified ? "да" : "", p.status === "hidden" ? "Скрыт" : ""])])); };
   const drop = $("#drop");
@@ -364,7 +366,7 @@ async function imp(m) {
       ${good.length ? `<button class="btn" id="go" style="margin-top:14px">Загрузить ${good.length}</button>` : ""}`;
     $("#go")?.addEventListener("click", async () => {
       $("#go").disabled = true; let added = 0, updated = 0;
-      for (let i = 0; i < good.length; i += 300) { $("#go").textContent = `Загрузка… ${Math.min(i + 300, good.length)} / ${good.length}`; const r = await api("/import", { method: "POST", body: { rows: good.slice(i, i + 300), mode: $("#mode").value } }); added += r.added; updated += r.updated; }
+      for (let i = 0; i < good.length; i += 30) { $("#go").textContent = `Загрузка… ${Math.min(i + 30, good.length)} / ${good.length}`; const r = await api("/import", { method: "POST", body: { rows: good.slice(i, i + 30), mode: $("#mode").value } }); added += r.added; updated += r.updated; }
       $("#go").textContent = `Готово: добавлено ${added}, обновлено ${updated}`; toast("Импорт завершён");
     });
   }
@@ -467,6 +469,163 @@ async function chats(m, sel) {
   CHAT_T = setInterval(() => { if (location.hash === "#chats" && !document.hidden) list(); else if (location.hash !== "#chats") clearInterval(CHAT_T); }, 45000);
 }
 function fmtT(t) { if (!t) return ""; const d = new Date(+t > 1e12 ? +t : +t * 1000); if (isNaN(d)) return ""; const now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }); }
+
+// ---------- Excel (.xlsx) без библиотек: распаковка ZIP и чтение листа ----------
+async function readXlsx(file) {
+  const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer);
+  let eocd = -1; for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("Это не файл Excel (.xlsx). Сохраните отчёт из 1С в формате Excel 2007+ (.xlsx).");
+  const n = dv.getUint16(eocd + 10, true); let off = dv.getUint32(eocd + 16, true); const files = {};
+  for (let k = 0; k < n; k++) {
+    const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), nl = dv.getUint16(off + 28, true), el = dv.getUint16(off + 30, true), cl = dv.getUint16(off + 32, true), lho = dv.getUint32(off + 42, true);
+    const name = new TextDecoder().decode(buf.subarray(off + 46, off + 46 + nl));
+    files[name] = { method, csize, lho }; off += 46 + nl + el + cl;
+  }
+  const get = async name => {
+    const f = files[name]; if (!f) return null;
+    const ds = f.lho + 30 + dv.getUint16(f.lho + 26, true) + dv.getUint16(f.lho + 28, true), raw = buf.subarray(ds, ds + f.csize);
+    if (f.method === 0) return new TextDecoder().decode(raw);
+    return await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+  };
+  const P = x => new DOMParser().parseFromString(x, "application/xml");
+  const ss = []; const sx = await get("xl/sharedStrings.xml");
+  if (sx) for (const si of P(sx).getElementsByTagName("si")) ss.push([...si.getElementsByTagName("t")].map(t => t.textContent).join(""));
+  const sheet = Object.keys(files).filter(f => /^xl\/worksheets\/sheet\d+\.xml$/.test(f)).sort((a, b) => parseInt(a.match(/\d+/)) - parseInt(b.match(/\d+/)))[0];
+  if (!sheet) throw new Error("В файле нет листов");
+  const doc = P(await get(sheet)), col = r => { let c = 0; for (const ch of r.replace(/\d+/g, "")) c = c * 26 + ch.charCodeAt(0) - 64; return c - 1; };
+  const rows = [];
+  for (const row of doc.getElementsByTagName("row")) {
+    const arr = []; for (const c of row.getElementsByTagName("c")) {
+      const t = c.getAttribute("t"), v = c.getElementsByTagName("v")[0]?.textContent;
+      arr[col(c.getAttribute("r"))] = t === "s" ? ss[+v] : t === "inlineStr" ? [...c.getElementsByTagName("t")].map(x => x.textContent).join("") : t === "str" || t === "b" ? v : v != null && v !== "" && !isNaN(v) ? +v : v;
+    }
+    rows[+row.getAttribute("r") - 1] = arr;
+  }
+  return Array.from(rows, r => Array.from(r || [], x => x ?? ""));
+}
+
+// ---------- Остатки из 1С ----------
+const OEM_RE = /^[0-9]{5}[0-9A-Z]{5}[0-9A-Z]{0,4}$/; // формат оригинальных номеров Hyundai/Kia, напр. 86511L2000, 87732N9000CA
+const GEN_TOKENS = { NX4: "Tucson", TL: "Tucson", DN8: "Sonata", LF: "Sonata", CN7: "Elantra", AD: "Elantra", LX2: "Palisade", LX3: "Palisade", TM: "Santa Fe", MX5: "Santa Fe", DM: "Santa Fe", IG: "Grandeur", GN7: "Grandeur", OS: "Kona", SX2: "Kona", US4: "Staria", NQ5: "Sportage", QL: "Sportage", MQ4: "Sorento", UM: "Sorento", SP2: "Seltos", KA4: "Carnival", YP: "Carnival", HM: "Mohave", DL3: "K5", JF: "Optima", BD: "Cerato", YD: "Cerato", GL3: "K8", YG: "K7" };
+const MODEL_WORDS = [["SANTA FE", "Santa Fe"], ["SANTAFE", "Santa Fe"], ["САНТА ФЕ", "Santa Fe"], ["SONATA", "Sonata"], ["СОНАТА", "Sonata"], ["TUCSON", "Tucson"], ["ТУКСОН", "Tucson"], ["ELANTRA", "Elantra"], ["AVANTE", "Elantra"], ["ЭЛАНТРА", "Elantra"], ["PALISADE", "Palisade"], ["ПАЛИСАД", "Palisade"], ["GRANDEUR", "Grandeur"], ["KONA", "Kona"], ["STARIA", "Staria"], ["SPORTAGE", "Sportage"], ["СПОРТЕЙДЖ", "Sportage"], ["SORENTO", "Sorento"], ["СОРЕНТО", "Sorento"], ["SELTOS", "Seltos"], ["CARNIVAL", "Carnival"], ["MOHAVE", "Mohave"], ["OPTIMA", "Optima"], ["CERATO", "Cerato"], ["K5", "K5"], ["K3", "K3"], ["K7", "K7"], ["K8", "K8"]];
+// Код автомобиля в оригинальном номере Hyundai/Kia (6-й и 7-й символы): 86511-N9000 → N9 = Tucson NX4
+const OEM_CODES = { N9: ["Tucson", "NX4"], D3: ["Tucson", "TL"], L1: ["Sonata", "DN8"], C1: ["Sonata", "LF"], AA: ["Elantra", "CN7"], F2: ["Elantra", "AD"], S1: ["Santa Fe", "TM"], "2W": ["Santa Fe", "DM"], S8: ["Palisade", "LX2"], G8: ["Grandeur", "IG"], J9: ["Kona", "OS"], CG: ["Staria", "US4"], F1: ["Sportage", "QL"], P2: ["Sorento", "MQ4"], C5: ["Sorento", "UM"], Q5: ["Seltos", "SP2"], L2: ["K5", "DL3"], D4: ["Optima", "JF"], R0: ["Carnival", "KA4"], A9: ["Carnival", "YP"], F6: ["K7", "YG"], "2J": ["Mohave", "HM"] };
+const CAT_RULES = [
+  [/суппорт радиатора|рамк[аи] радиатора|телевизор/, "televizory"], [/усилитель (переднего |заднего )?бампера/, "usiliteli-bamperov"], [/кронштейн бампера|кронштейн/, "kronshteyny"], [/молдинг|окантовк/, "moldingi"], [/бампер|кожух бампера/, "bampery"],
+  [/противотуман/, "fary"], [/фара|фары/, "fary"], [/фонар/, "fonari"], [/зеркал/, "zerkala"], [/решетк|решётк/, "reshetki"], [/капот/, "kapoty"], [/подкрыл|локер/, "plastik"], [/крыл[оа]/, "krylya"],
+  [/обшивк/, "obshivki"], [/крышк[аи] багажник|дверь багажник/, "kryshki-bagazhnika"], [/стеклопод/, "prochee"], [/двер/, "dveri"], [/щетк|щётк|дворник/, "schetki"], [/лобов|стекло(?!очист|подъ)/, "stekla"], [/накладк|эмблем|значок/, "nakladki"],
+  [/конденсор|радиатор кондиционер/, "kondensory"], [/интеркулер/, "interkulery"], [/радиатор/, "radiatory"], [/вентилятор|диффузор/, "ventilyatory"], [/патрубок|шланг/, "patrubki"],
+  [/фильтр/, "filtry"], [/колодк|тормозн|суппорт/, "tormoza"], [/щетк|щётк|дворник/, "schetki"], [/масл|жидкост|антифриз|присадк|смазк/, "masla"], [/свеч|катушк/, "svechi"], [/ремен|ремн|ролик|натяжител/, "remni"], [/сальник|прокладк|уплотнит|кольцо/, "salniki"], [/подшипник/, "podshipniki"],
+  [/наконечник|рулев|тяга/, "rulevoe"], [/амортизатор|стойк/, "amortizatory"], [/рычаг|сайлентблок/, "rychagi"], [/ступиц/, "stupicy"], [/кулак/, "kulaki"], [/привод|полуос|шрус/, "privody"],
+  [/датчик/, "datchiki"], [/парктроник/, "parktroniki"], [/камер/, "kamery"], [/блок управлен|эбу/, "bloki-upravleniya"], [/проводк|жгут/, "provodka"],
+  [/двигател/, "dvigateli"], [/кпп|коробк/, "kpp"], [/клипс|пистон/, "klipsy"], [/заглушк/, "zaglushki"], [/креплен|болт|гайк|винт/, "krepleniya"],
+];
+function nice(t) { // «ФИЛЬТР ВОЗДУШНЫЙ TQ» → «Фильтр воздушный TQ»
+  t = String(t).replace(/\((НОВЫЙ|НОВАЯ|НОВОЕ|арт-\d+)\)/gi, "").replace(/\s+/g, " ").trim();
+  const w = t.split(" ").map(x => /[А-ЯЁа-яё]/.test(x) && !/^[A-Z0-9]/.test(x) ? x.toLowerCase() : x).join(" ");
+  return w.charAt(0).toUpperCase() + w.slice(1);
+}
+function guess(name, oem) {
+  const U = " " + String(name).toUpperCase().replace(/[(),.]/g, " ") + " ", L = String(name).toLowerCase(), r = {};
+  let model = null, gen = null;
+  for (const [tok, mname] of Object.entries(GEN_TOKENS)) if (new RegExp(`[\\s/-]${tok}[\\s/-]`).test(U) && tok.length > 2) { model = mname; gen = tok; break; }
+  if (!model) for (const [w, mname] of MODEL_WORDS) if (U.includes(" " + w + " ") || (w.length > 3 && U.includes(w))) { model = mname; break; }
+  if (!gen && model) for (const [tok, mname] of Object.entries(GEN_TOKENS)) if (mname === model && new RegExp(`[\\s/-]${tok}[\\s/-]`).test(U)) { gen = tok; break; }
+  if (!model && oem) { const n = String(oem).replace(/[\s-]/g, "").toUpperCase(); const c = OEM_RE.test(n) && OEM_CODES[n.slice(5, 7)]; if (c) { model = c[0]; gen = c[1]; r.by_code = true; } }
+  const md = model && R.models.find(x => x.name.toLowerCase() === model.toLowerCase());
+  if (md) { r.model_id = md.id; r.brand_id = md.brand_id; const g = gen && R.generations.find(x => x.model_id === md.id && x.name.toUpperCase().startsWith(gen)); if (g) r.generation_id = g.id; }
+  const y = String(name).match(/\b(20[12]\d)\s*-\s*(20[123]\d)?/); if (y) { r.year_from = +y[1]; if (y[2]) r.year_to = +y[2]; }
+  for (const [re, slug] of CAT_RULES) if (re.test(L)) { const c = R.categories.find(x => x.slug === slug); if (c) { r.category_id = c.id; break; } }
+  if (!r.category_id) r.category_id = R.categories.find(x => x.slug === "prochee")?.id;
+  return r;
+}
+function parse1c(rows) {
+  const hi = rows.findIndex(r => r.some(c => /^артикул$/i.test(String(c).trim())) && r.some(c => /номенклатура/i.test(String(c))));
+  if (hi < 0) return null;
+  const h = rows[hi], cA = h.findIndex(c => /^артикул$/i.test(String(c).trim())), cN = h.findIndex(c => /номенклатура/i.test(String(c))), cU = h.findIndex(c => /ед\.? ?изм/i.test(String(c)));
+  const top = rows.slice(Math.max(0, hi - 3), hi + 1);
+  let cQ = -1; for (const r of top) { const i = r.findIndex(c => /остаток|количество|кол-во/i.test(String(c))); if (i >= 0) { cQ = i; break; } }
+  const items = [], whs = []; let wh = "";
+  for (const r of rows.slice(hi + 1)) {
+    const a = String(r[cA] ?? "").trim(), nm = String(r[cN] ?? "").trim(), unit = cU >= 0 ? String(r[cU] ?? "").trim() : "";
+    if (!a && !nm) continue;
+    if (a && !nm && !unit) { wh = a; if (!whs.includes(a)) whs.push(a); continue; } // строка-заголовок склада
+    if (!nm || /^итого/i.test(a)) continue;
+    const nums = r.slice(cQ >= 0 ? cQ : (cU >= 0 ? cU + 1 : cN + 1)).filter(x => typeof x === "number");
+    items.push({ oem: a, raw: nm, title: nice(nm), qty: Math.max(0, Math.floor(nums[0] || 0)), price: Math.round(nums[1] || 0), wh, orig: OEM_RE.test(a.replace(/[\s-]/g, "").toUpperCase()) });
+  }
+  return { items, whs: whs.length ? whs : [""] };
+}
+function sync1cPanel() {
+  return `<div class="pnl" id="s1c"><h3>Остатки из 1С (Excel)</h3>
+    <p class="note" style="font-size:14px">Загружайте отчёт «Свободный остаток на складе» из 1С как есть, в формате .xlsx. Сайт сам найдёт колонки Артикул, Номенклатура, Остаток и Цену. Он обновит цены и наличие у уже загруженных товаров, а новые добавит. Модель и категорию сайт определит по названию; ошибки потом можно исправить в карточке.</p>
+    <label class="drop" id="drop1c"><input type="file" accept=".xlsx" hidden id="f1c"><b>Выберите файл .xlsx из 1С</b> или перетащите сюда</label><div id="p1c"></div></div>`;
+}
+function bindSync1c(m) {
+  const d = $("#drop1c", m); d.ondragover = e => { e.preventDefault(); d.style.borderColor = "#000"; }; d.ondrop = e => { e.preventDefault(); go(e.dataTransfer.files[0]); };
+  $("#f1c", m).onchange = e => go(e.target.files[0]);
+  async function go(f) {
+    if (!f) return; const box = $("#p1c", m); box.innerHTML = '<p class="note">Читаю файл…</p>';
+    let res; try { const rows = await readXlsx(f); res = parse1c(rows); } catch (e) { box.innerHTML = `<p class="note" style="color:var(--err)">${esc(e.message)}</p>`; return; }
+    if (!res || !res.items.length) { box.innerHTML = '<p class="note" style="color:var(--err)">Не нашёл строку заголовков «Артикул / Номенклатура». Это точно отчёт об остатках из 1С?</p>'; return; }
+    const S = await api("/settings"); let map = {}; try { map = JSON.parse(S.import_wh_map || "{}"); } catch { }
+    const items = res.items.map(i => ({ ...i, ...guess(i.raw, i.oem) }));
+    const orig = items.filter(i => i.orig), non = items.filter(i => !i.orig);
+    const noModel = orig.filter(i => !i.model_id).length, byCode = orig.filter(i => i.by_code && i.model_id).length, cats = {};
+    orig.forEach(i => { const n = C(i.category_id)?.name || "—"; cats[n] = (cats[n] || 0) + 1; });
+    box.innerHTML = `<div style="margin-top:14px"><p><b>${items.length}</b> позиций в файле · оригинальных номеров Hyundai/Kia: <b>${orig.length}</b> · <span style="color:var(--err)">не похожих на оригинал: ${non.length}</span></p>
+      <div class="g2"><div>${res.whs.map((w, i) => `<div class="fld"><label>Склад 1С «${esc(w || "без названия")}» → наш склад</label><select data-wh="${i}">${own().map(l => `<option value="${l.id}" ${String(map[w] || "") === String(l.id) ? "selected" : ""}>${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</option>`).join("")}</select></div>`).join("")}
+        <div class="fld"><label>Качество</label><select id="q1c"><option value="new">Новый оригинал (все позиции файла)</option></select></div>
+        <div class="fld"><label>Новые товары</label><select id="st1c"><option value="active">Сразу показать на сайте</option><option value="hidden">Скрыть до проверки</option></select></div></div>
+      <div><label class="ck"><input type="checkbox" id="skipnon" checked>Не загружать позиции с неоригинальными артикулами (масла, шины, аксессуары сторонних брендов)</label>
+        <label class="ck" style="margin-top:8px"><input type="checkbox" id="zero" checked>Товары из прошлых выгрузок 1С, которых нет в этом файле, перевести в «под заказ» на этом складе</label>
+        <label class="ck" style="margin-top:8px"><input type="checkbox" id="skip0">Не добавлять новые позиции с нулевым остатком</label>
+        <p class="note">Модель определена по названию или коду в артикуле у ${orig.length - noModel} из ${orig.length}${byCode ? ` (по коду артикула — ${byCode}, например N9 = Tucson NX4)` : ""}. Совместимость у всех будет «не подтверждена» — покупатель увидит просьбу уточнить по VIN. Модель не определилась у ${noModel}: у них в карточке будет «модель не указана», и в подборе по авто они не попадут. Это можно поправить позже.</p></div></div>
+      <details style="margin:6px 0 12px"><summary class="lnk">Категории (${Object.keys(cats).length}) и неоригинальные позиции (${non.length})</summary>
+        <p class="note">${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)}: ${v}`).join(" · ")}</p>
+        <div class="tw" style="max-height:220px"><table class="t">${non.slice(0, 200).map(i => `<tr><td class="mono">${esc(i.oem)}</td><td>${esc(i.raw)}</td><td>${i.qty}</td></tr>`).join("")}</table></div></details>
+      <div class="tw" style="max-height:320px"><table class="t"><tr><th>Артикул</th><th>Название на сайте</th><th>Модель</th><th>Категория</th><th>Остаток</th><th>Цена</th></tr>${orig.slice(0, 40).map(i => `<tr><td class="mono">${esc(i.oem)}</td><td>${esc(i.title)}</td><td>${esc([B(i.brand_id)?.name, Mo(i.model_id)?.name, G(i.generation_id)?.name].filter(Boolean).join(" ") || "—")}</td><td>${esc(C(i.category_id)?.name || "—")}</td><td>${i.qty}</td><td>${i.price ? money(i.price) : "—"}</td></tr>`).join("")}</table></div>
+      <button class="btn" id="go1c" style="margin-top:14px">Загрузить</button> <span class="note" id="msg1c"></span></div>`;
+    $("#go1c", m).onclick = async () => {
+      const b = $("#go1c", m), msg = $("#msg1c", m); b.disabled = true;
+      const whLoc = {}; $$("[data-wh]", m).forEach(s => { whLoc[res.whs[+s.dataset.wh]] = +s.value; });
+      await api("/settings", { method: "PUT", body: { import_wh_map: JSON.stringify(whLoc) } });
+      let list = $("#skipnon", m).checked ? orig : items;
+      const tag = "1c-" + Date.now(); let added = 0, updated = 0, zeroed = 0;
+      const byLoc = {}; list.forEach(i => { const L = whLoc[i.wh] ?? whLoc[res.whs[0]]; (byLoc[L] ||= []).push(i); });
+      try {
+        for (const [L, arr] of Object.entries(byLoc)) {
+          for (let k = 0; k < arr.length; k += 30) {
+            msg.textContent = `Загрузка… ${Math.min(k + 30, arr.length)} из ${arr.length}`;
+            const rows = arr.slice(k, k + 30).map(i => ({ title: i.title, oem: i.oem, qty: i.qty, price: i.price, brand_id: i.brand_id, model_id: i.model_id, generation_id: i.generation_id, year_from: i.year_from, year_to: i.year_to, category_id: i.category_id }));
+            const r = await api("/import", { method: "POST", body: { mode: "sync", rows, tag, loc: +L, status: $("#st1c", m).value, skip_zero_new: $("#skip0", m).checked } });
+            added += r.added; updated += r.updated;
+          }
+          if ($("#zero", m).checked) { let more = true; while (more) { const z = await api("/import/finish", { method: "POST", body: { tag, loc: +L } }); zeroed += z.zeroed; more = z.more; } }
+        }
+        msg.textContent = ""; b.textContent = `Готово: новых ${added}, обновлено ${updated}${zeroed ? `, переведено в «под заказ» ${zeroed}` : ""}`; toast("Остатки загружены");
+      } catch (e) { msg.textContent = "Остановлено: " + e.message + ". Можно загрузить файл ещё раз — повтор безопасен."; b.disabled = false; }
+    };
+  }
+}
+
+// ---------- Фото пакетом по артикулу ----------
+function photoBulkPanel() {
+  return `<div class="pnl"><h3>Фото пакетом</h3><p class="note" style="font-size:14px">Назовите файлы фотографий артикулом детали: <span class="mono">86511L2000.jpg</span>, для нескольких фото — <span class="mono">86511L2000_2.jpg</span>, <span class="mono">86511L2000 (3).jpg</span>. Выберите сразу много файлов — сайт сам прикрепит каждое фото к товару с этим артикулом.</p>
+    <label class="drop"><input type="file" accept="image/*" multiple hidden id="fbulk"><b>Выбрать фотографии</b></label><div id="pbulk" class="note" style="margin-top:10px"></div></div>`;
+}
+function bindPhotoBulk(m) {
+  $("#fbulk", m).onchange = async e => {
+    const fs = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, "ru", { numeric: true })), box = $("#pbulk", m); let ok = 0; const miss = [], fail = [];
+    for (const [i, f] of fs.entries()) {
+      const oem = f.name.replace(/\.[^.]+$/, "").replace(/\s*\(\d+\)$/, "").replace(/[_ ]\d{1,2}$/, "").trim();
+      box.textContent = `Загрузка ${i + 1} из ${fs.length}: ${f.name}`;
+      try { const id = await sendImg(await compress(f)); await api("/parts/photo-by-oem", { method: "POST", body: { oem, image: id } }); ok++; }
+      catch (er) { (/не найден/.test(er.message) ? miss : fail).push(f.name); }
+    }
+    box.innerHTML = `Прикреплено фото: <b>${ok}</b>${miss.length ? `<br>Нет товара с таким артикулом: ${miss.map(esc).join(", ")}` : ""}${fail.length ? `<br><span style="color:var(--err)">Ошибка загрузки: ${fail.map(esc).join(", ")}</span>` : ""}`;
+  };
+}
 
 // ---------- сотрудники ----------
 async function users(m) {
