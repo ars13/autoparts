@@ -22,7 +22,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hits (ip TEXT, ts INTEGER)`,
 ];
 let ready = false;
-const SCHEMA_V = "11";
+const SCHEMA_V = "12";
 async function init(db) {
   if (ready) return;
   // Быстрый путь: схема актуальна — один запрос (лимит запросов к D1 на бесплатном тарифе)
@@ -33,10 +33,32 @@ async function init(db) {
   else await splitModels(db);
   await addColumns(db);
   await addConsumables(db);
+  await regroupCats(db);
   await syncCatalog(db);
   await linkByCode(db);
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_v', ?)").bind(SCHEMA_V).run();
   ready = true;
+}
+// Группы как в каталоге Hyundai/Kia (elcats): Отделка кузова, Двигатель, Кузов, Трансмиссия, Шасси, Электрика.
+// Подкатегории и товары сохраняются — меняются только верхние группы. Один раз (флаг mig_cat_groups).
+async function regroupCats(db) {
+  if ((await db.prepare("SELECT value FROM settings WHERE key='mig_cat_groups'").first())) return;
+  const top = "parent_id IS NULL";
+  await db.batch([
+    db.prepare(`UPDATE categories SET slug='otdelka', name='Внутренняя и внешняя отделка кузова', icon='seat', sort=0, active=1 WHERE ${top} AND slug='kuzov'`),
+    db.prepare(`UPDATE categories SET slug='kuzov', name='Кузов', icon='body', sort=2, active=1 WHERE ${top} AND slug='krupnye'`),
+    db.prepare(`UPDATE categories SET name='Двигатель', icon='engine', sort=1, active=1 WHERE ${top} AND slug='dvigatel'`),
+    db.prepare(`UPDATE categories SET slug='transmissiya', name='Трансмиссия', icon='gear', sort=3, active=1 WHERE ${top} AND slug='hodovaya'`),
+    db.prepare(`UPDATE categories SET slug='shassi', name='Шасси', icon='wheel', sort=4, active=1 WHERE ${top} AND slug='salon'`),
+    db.prepare(`UPDATE categories SET name='Электрика', icon='chip', sort=5, active=1 WHERE ${top} AND slug='elektrika'`),
+  ]);
+  const G = { otdelka: ["moldingi", "reshetki", "zerkala", "dekor", "nakladki", "plastik", "klipsy", "zaglushki", "krepleniya", "obshivki", "torpedo", "sidenya", "konsoli", "paneli", "salon-drugoe", "prochee"], dvigatel: ["dvigateli", "dvigateli-v-sbore", "gbc", "bloki", "navesnoe", "radiatory", "kondensory", "interkulery", "teploobmenniki", "ventilyatory", "patrubki", "filtry", "masla", "svechi", "remni", "salniki"], kuzov: ["dveri", "bampery", "krylya", "kapoty", "kryshki-bagazhnika", "kryshi", "chetverti", "lonzherony", "usiliteli-kuzova", "usiliteli-bamperov", "televizory", "kronshteyny-kuzova", "kronshteyny", "stekla", "krupnye-drugoe"], transmissiya: ["korobki", "kpp", "razdatki", "differencialy", "privody"], shassi: ["amortizatory", "rychagi", "stupicy", "kulaki", "rulevoe", "tormoza", "podshipniki", "podramniki", "hodovaya-drugoe", "rul"], elektrika: ["bloki-upravleniya", "provodka", "datchiki", "kamery", "parktroniki", "elektronika-drugoe", "fary", "fonari", "moduli-far", "schetki"] };
+  await db.batch(Object.entries(G).map(([g, subs]) => db.prepare(`UPDATE categories SET parent_id=(SELECT id FROM categories WHERE ${top} AND slug=?) WHERE parent_id IS NOT NULL AND slug IN (${subs.map(() => "?").join(",")})`).bind(g, ...subs)));
+  await db.batch(Object.values(G).map(subs => db.prepare(`UPDATE categories SET sort=CASE slug ${subs.map((x, i) => `WHEN '${x}' THEN ${i}`).join(" ")} END WHERE parent_id IS NOT NULL AND slug IN (${subs.map(x => `'${x}'`).join(",")})`)));
+  // старые группы без подкатегорий скрываем; товары, привязанные прямо к ним, переносим в «Отделку»
+  await db.prepare(`UPDATE parts SET category_id=(SELECT id FROM categories WHERE ${top} AND slug='otdelka') WHERE category_id IN (SELECT id FROM categories WHERE ${top} AND slug IN ('melkie','to'))`).run();
+  await db.prepare(`UPDATE categories SET active=0, sort=90 WHERE ${top} AND slug IN ('melkie','to')`).run();
+  await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('mig_cat_groups','1')").run();
 }
 // Группа «ТО и расходники» — для реальных остатков (фильтры, колодки, щётки и т.д.)
 async function addConsumables(db) {

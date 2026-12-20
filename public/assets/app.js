@@ -149,8 +149,8 @@ function carSvg() {
     <path class="body" d="M36 196 C34 168 42 146 60 138 C120 118 196 112 236 116 L298 62 C360 54 430 54 474 60 L524 116 C560 118 598 120 606 132 L608 204 C606 214 596 220 584 220 L540 220 M444 220 L198 220 M104 220 L52 220 C40 218 36 208 36 196"/>
     <path class="body" d="M104 220 A47 47 0 0 1 198 220 M444 220 A48 48 0 0 1 540 220"/>
     ${CAR_ZONES.map(([c, t, d]) => `<path class="z" data-cat="${c}" data-t="${t}" d="${d}"/>`).join("")}
-    <g data-cat="hodovaya" data-t="Ходовая часть" class="wh"><circle class="wheel" cx="151" cy="220" r="36"/><circle class="wheel" cx="151" cy="220" r="14"/></g>
-    <g data-cat="hodovaya" data-t="Ходовая часть" class="wh"><circle class="wheel" cx="492" cy="220" r="36"/><circle class="wheel" cx="492" cy="220" r="14"/></g>
+    <g data-cat="shassi" data-t="Шасси" class="wh"><circle class="wheel" cx="151" cy="220" r="36"/><circle class="wheel" cx="151" cy="220" r="14"/></g>
+    <g data-cat="shassi" data-t="Шасси" class="wh"><circle class="wheel" cx="492" cy="220" r="36"/><circle class="wheel" cx="492" cy="220" r="14"/></g>
   </svg><div class="car-tip"></div></div>`;
 }
 function bindCar(root) {
