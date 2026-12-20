@@ -22,7 +22,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hits (ip TEXT, ts INTEGER)`,
 ];
 let ready = false;
-const SCHEMA_V = "8";
+const SCHEMA_V = "9";
 async function init(db) {
   if (ready) return;
   // Быстрый путь: схема актуальна — один запрос (лимит запросов к D1 на бесплатном тарифе)
@@ -92,19 +92,22 @@ async function splitModels(db) {
 
 // Код автомобиля в оригинальном номере Hyundai/Kia (6-й и 7-й символы): 86511-N9000 → N9 = Tucson NX4.
 // Только проверенные коды; неизвестные не угадываем.
-const OEM_CODES = { N9: ["Tucson", "NX4"], N7: ["Tucson", "NX4"], D3: ["Tucson", "TL"], D7: ["Tucson", "TL"], L1: ["Sonata", "DN8"], C1: ["Sonata", "LF"], AA: ["Elantra", "CN7"], F2: ["Elantra", "AD"], S1: ["Santa Fe", "TM"], "2W": ["Santa Fe", "DM"], P6: ["Santa Fe", "MX5"], S8: ["Palisade", "LX2"], P9: ["Palisade", "LX3"], G8: ["Grandeur", "IG"], J9: ["Kona", "OS"], BE: ["Kona", "SX2"], CG: ["Staria", "US4"], F1: ["Sportage", "QL"], P1: ["Sportage", "NQ5"], P2: ["Sorento", "MQ4"], C5: ["Sorento", "UM"], Q5: ["Seltos", "SP2"], L2: ["K5", "DL3"], L3: ["K5", "DL3"], D4: ["Optima", "JF"], R0: ["Carnival", "KA4"], A9: ["Carnival", "YP"], F6: ["K7", "YG"], "2J": ["Mohave", "HM"], Q0: ["Bayon", "BC3"], GI: ["Ioniq 5", "NE"], O3: ["Custin", "KU"], MA: ["Mufasa", "NU2"] };
-const CODES_V = "3";
+const OEM_CODES = { N9: ["Tucson", "NX4"], N7: ["Tucson", "NX4"], D3: ["Tucson", "TL"], D7: ["Tucson", "TL"], L1: ["Sonata", "DN8"], C1: ["Sonata", "LF"], AA: ["Elantra", "CN7"], F2: ["Elantra", "AD"], S1: ["Santa Fe", "TM"], "2W": ["Santa Fe", "DM"], P6: ["Santa Fe", "MX5"], S8: ["Palisade", "LX2"], P9: ["Palisade", "LX3"], G8: ["Grandeur", "IG"], J9: ["Kona", "OS"], BE: ["Kona", "SX2"], CG: ["Staria", "US4"], F1: ["Sportage", "QL"], P1: ["Sportage", "NQ5"], P2: ["Sorento", "MQ4"], C5: ["Sorento", "UM"], Q5: ["Seltos", "SP2"], L2: ["K5", "DL3"], L3: ["K5", "DL3"], D4: ["Optima", "JF"], R0: ["Carnival", "KA4"], A9: ["Carnival", "YP"], F6: ["K7", "YG"], "2J": ["Mohave", "HM"], Q0: ["Bayon", "BC3"], GI: ["Ioniq 5", "NE"], O3: ["Custin", "KU"], MA: ["Mufasa", "NU2"], "J5": ["Stinger", "CK"], "CV": ["EV6", "CV"], "K5": ["Santa Cruz", "NX4A"], "4H": ["Grand Starex", "TQ"] };
+const CODES_V = "4";
 // Привязка товаров без модели (или без поколения) к модели/поколению по коду в артикуле. Один раз на версию списка кодов.
 async function linkByCode(db) {
   if ((await db.prepare("SELECT value FROM settings WHERE key='mig_oem_codes'").first())?.value === CODES_V) return;
-  // v3: новые модели Hyundai (Bayon, Ioniq 5, Custin, Mufasa)
-  const hy = await db.prepare("SELECT id FROM brands WHERE slug='hyundai'").first();
-  if (hy) { let sort = ((await db.prepare("SELECT MAX(sort) s FROM models WHERE brand_id=?").bind(hy.id).first())?.s || 0) + 1;
-    for (const [name, gen, y1] of [["Bayon", "BC3", 2021], ["Ioniq 5", "NE", 2021], ["Custin", "KU", 2021], ["Mufasa", "NU2", 2023]]) {
-      if (await db.prepare("SELECT id FROM models WHERE brand_id=? AND name=?").bind(hy.id, name).first()) continue;
-      const m = await db.prepare("INSERT INTO models (brand_id, name, slug, sort, active) VALUES (?,?,?,?,1) RETURNING id").bind(hy.id, name, slugify(name), sort++).first();
-      await db.prepare("INSERT INTO generations (model_id, name, year_from, year_to) VALUES (?,?,?,NULL)").bind(m.id, gen, y1).run();
-    } }
+  // v3–v4: дополнительные модели Hyundai/Kia с 2015 г.
+  const ADD = { hyundai: [["Bayon", [["BC3", 2021, null]]], ["Ioniq 5", [["NE", 2021, null]]], ["Custin", [["KU", 2021, null]]], ["Mufasa", [["NU2", 2023, null]]], ["Venue", [["QX", 2019, null]]], ["i40", [["VF", 2015, 2019]]], ["Ioniq 6", [["CE", 2022, null]]], ["Santa Cruz", [["NX4A", 2021, null]]], ["Grand Starex", [["TQ", 2015, 2021]]]], kia: [["Soul", [["PS", 2015, 2019], ["SK3", 2019, null]]], ["Stinger", [["CK", 2017, 2023]]], ["Niro", [["DE", 2016, 2022], ["SG2", 2022, null]]], ["EV6", [["CV", 2021, null]]], ["EV9", [["MV", 2023, null]]], ["Sonet", [["QY", 2020, null]]], ["Carens", [["KY", 2021, null]]], ["K9", [["RJ", 2018, null]]]] };
+  for (const [slug, list] of Object.entries(ADD)) {
+    const br = await db.prepare("SELECT id FROM brands WHERE slug=?").bind(slug).first(); if (!br) continue;
+    let sort = ((await db.prepare("SELECT MAX(sort) s FROM models WHERE brand_id=?").bind(br.id).first())?.s || 0) + 1;
+    for (const [name, gens] of list) {
+      if (await db.prepare("SELECT id FROM models WHERE brand_id=? AND name=?").bind(br.id, name).first()) continue;
+      const m = await db.prepare("INSERT INTO models (brand_id, name, slug, sort, active) VALUES (?,?,?,?,1) RETURNING id").bind(br.id, name, slugify(name), sort++).first();
+      await db.batch(gens.map(([g, y1, y2], gi) => db.prepare("INSERT INTO generations (model_id, name, year_from, year_to, sort) VALUES (?,?,?,?,?)").bind(m.id, g, y1, y2, gi)));
+    }
+  }
   const gens = (await db.prepare("SELECT g.id gid, g.name gname, m.id mid, m.name mname, m.brand_id bid FROM generations g JOIN models m ON m.id=g.model_id").all()).results;
   const st = [];
   for (const [code, [mn, gn]] of Object.entries(OEM_CODES)) {
