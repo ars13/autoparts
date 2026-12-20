@@ -127,30 +127,33 @@ function bindFinder(root, f = {}) {
   };
 }
 
+// Схема кроссовера (вид сбоку, перед слева). Зоны ведут в подкатегории каталога.
 const CAR_ZONES = [
-  ["kapoty", "Капот", "M52 138 C110 120 180 114 228 118 L240 134 C170 134 110 140 58 152 Z"],
-  ["fary", "Передние фары", "M44 154 L108 144 L104 164 L40 172 Z"],
-  ["reshetki", "Решётка радиатора", "M38 176 L100 170 L100 186 L38 192 Z"],
-  ["bampery", "Передний бампер", "M36 196 L102 190 C104 200 104 208 104 218 L52 218 C42 216 36 208 36 196 Z"],
-  ["krylya", "Переднее крыло", "M112 142 L240 136 L238 172 C222 160 206 156 190 156 C150 156 120 168 108 184 Z"],
-  ["zerkala", "Зеркала", "M232 112 L262 106 L262 126 L238 128 Z"],
-  ["stekla", "Стёкла", "M250 124 L300 70 L362 66 L362 124 Z"],
-  ["stekla", "Стёкла", "M368 66 L466 64 L500 120 L368 124 Z"],
-  ["kryshi", "Крыша", "M302 62 C360 54 430 54 472 60 L466 64 L368 66 L300 70 Z"],
-  ["dveri", "Передняя дверь", "M244 136 L362 130 L362 214 L238 214 L238 178 C240 160 242 150 244 136 Z"],
-  ["dveri", "Задняя дверь", "M368 130 L470 128 C478 140 476 160 460 176 L452 214 L368 214 Z"],
-  ["chetverti", "Четверть кузова", "M476 128 L566 126 L570 168 C552 160 530 158 510 160 C488 164 472 176 464 186 C470 170 480 150 476 128 Z"],
-  ["fonari", "Задние фонари", "M572 118 L604 124 L604 152 L574 150 Z"],
-  ["kryshki-bagazhnika", "Крышка багажника", "M524 116 C556 116 590 118 604 122 L572 118 L540 116 Z"],
-  ["bampery", "Задний бампер", "M540 178 C556 170 580 168 606 172 L606 204 C604 214 594 218 584 218 L542 218 C544 202 544 190 540 178 Z"],
+  ["krylya", "Переднее крыло", "M56 136 L235 120 L235 200 L194 204 A48 48 0 0 0 100 190 L98 178 L72 174 L72 150 L96 143 Z"],
+  ["chetverti", "Четверть кузова", "M500 117 L590 108 L602 124 L603 162 L536 170 C522 160 506 154 486 154 C466 154 450 162 442 172 C464 154 486 138 500 117 Z"],
+  ["kapoty", "Капот", "M46 128 L120 118 C160 113 196 110 224 108 L238 107 L235 120 L150 125 L56 136 Z"],
+  ["fary", "Передние фары", "M30 140 L94 131 L97 143 L31 152 Z"],
+  ["reshetki", "Решётка радиатора", "M30 157 L70 151 L72 170 L30 175 Z"],
+  ["bampery", "Передний бампер", "M30 179 L72 174 L98 178 L100 204 L52 204 C42 204 34 200 31 192 Z"],
+  ["zerkala", "Зеркала", "M243 111 L264 105 C269 107 270 117 265 122 L247 124 Z"],
+  ["stekla", "Стёкла", "M250 117 L292 66 L357 62 L357 119 Z"],
+  ["stekla", "Стёкла", "M366 62 L468 62 L496 117 L366 120 Z"],
+  ["stekla", "Стёкла", "M478 62 L515 62 C529 62 539 66 547 74 L566 96 L503 111 Z"],
+  ["kryshi", "Крыша", "M298 62 C304 58 311 56 319 56 L520 56 C536 56 547 60 555 67 L547 70 C540 65 530 62 516 62 L320 62 C312 62 305 64 300 67 Z"],
+  ["dveri", "Передняя дверь", "M237 122 L361 119 L361 196 L237 200 Z"],
+  ["dveri", "Задняя дверь", "M368 119 L496 116 C490 138 474 155 456 169 C446 178 440 188 438 196 L368 196 Z"],
+  ["kryshki-bagazhnika", "Крышка багажника", "M563 71 L594 105 L589 108 L557 76 Z"],
+  ["fonari", "Задние фонари", "M588 109 L603 127 L603 150 L589 147 Z"],
+  ["bampery", "Задний бампер", "M537 172 L603 163 L605 184 C605 194 599 200 590 202 L534 204 Z"],
 ];
+const WHEEL = (cx) => `<g data-cat="shassi" data-t="Шасси: подвеска, тормоза, ступицы" class="wh"><circle class="tyre" cx="${cx}" cy="198" r="34"/><circle class="rim" cx="${cx}" cy="198" r="21"/>${[0, 72, 144, 216, 288].map(a => { const r = a * Math.PI / 180; return `<path class="rim" d="M${(cx + 7 * Math.sin(r)).toFixed(1)} ${(198 - 7 * Math.cos(r)).toFixed(1)} L${(cx + 19 * Math.sin(r)).toFixed(1)} ${(198 - 19 * Math.cos(r)).toFixed(1)}"/>`; }).join("")}<circle class="rim" cx="${cx}" cy="198" r="6"/></g>`;
 function carSvg() {
-  return `<div class="car-box"><svg class="car" viewBox="20 40 610 222" role="img" aria-label="Выбор детали на автомобиле">
-    <path class="body" d="M36 196 C34 168 42 146 60 138 C120 118 196 112 236 116 L298 62 C360 54 430 54 474 60 L524 116 C560 118 598 120 606 132 L608 204 C606 214 596 220 584 220 L540 220 M444 220 L198 220 M104 220 L52 220 C40 218 36 208 36 196"/>
-    <path class="body" d="M104 220 A47 47 0 0 1 198 220 M444 220 A48 48 0 0 1 540 220"/>
+  return `<div class="car-box"><svg class="car" viewBox="14 40 606 200" role="img" aria-label="Выбор детали на автомобиле">
+    <path class="shadow" d="M70 234 C200 240 460 240 590 234"/>
     ${CAR_ZONES.map(([c, t, d]) => `<path class="z" data-cat="${c}" data-t="${t}" d="${d}"/>`).join("")}
-    <g data-cat="shassi" data-t="Шасси" class="wh"><circle class="wheel" cx="151" cy="220" r="36"/><circle class="wheel" cx="151" cy="220" r="14"/></g>
-    <g data-cat="shassi" data-t="Шасси" class="wh"><circle class="wheel" cx="492" cy="220" r="36"/><circle class="wheel" cx="492" cy="220" r="14"/></g>
+    <path class="body" d="M40 202 C32 200 28 192 28 182 L28 148 C28 137 34 130 46 128 L120 118 C160 113 196 110 224 108 L238 107 C258 86 276 68 294 59 C300 57 308 55 318 55 L520 55 C540 55 552 60 562 70 L592 104 C600 112 604 122 604 134 L606 184 C606 194 600 200 590 202 L534 204 A48 48 0 0 0 438 204 L194 204 A48 48 0 0 0 98 204 L52 204 C46 204 42 202 40 200 Z"/>
+    <path class="ln" d="M236 121 L592 109 M361 64 L361 196 M366 64 L366 196 M237 122 L237 200 M30 176 L98 176 M200 194 L436 194 M330 140 L346 139 M464 136 L480 135"/>
+    ${WHEEL(146)}${WHEEL(486)}
   </svg><div class="car-tip"></div></div>`;
 }
 function bindCar(root) {
@@ -226,14 +229,6 @@ async function pageHome(app) {
     </div>
   </section>
 
-  <section class="s dark"><div class="wrap">
-    <div class="principle">
-      <div class="big rv"><div class="eyebrow">Наш принцип</div><h3 style="margin-top:16px">Только оригинал.<br>Никаких аналогов.</h3><p>Мы продаём исключительно оригинальные запчасти Hyundai и Kia. В каждой карточке сразу видно, какую деталь вы покупаете.</p></div>
-      <div class="qcard rv"><span class="n">01</span>${qBadge("new")}<h4>Новый оригинал</h4><p>${COND.new.text}</p></div>
-      <div class="qcard rv"><span class="n">02</span>${qBadge("used")}<h4>Оригинал с автомобиля</h4><p>${COND.used.text}</p></div>
-    </div>
-    <div class="no-analogs rv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>Аналоги, копии, неоригинальные заменители и сторонние бренды мы не продаём и не показываем в каталоге.</div>
-  </div></section>
 
   <section class="s"><div class="wrap">
     <div class="sh rv"><div><div class="eyebrow">Марки и модели</div><h2>Выберите автомобиль</h2></div><p>Все модели и поколения Hyundai и Kia. Оригинальные детали из Южной Кореи — если нужной нет в каталоге, подберём по VIN.</p></div>
@@ -248,14 +243,14 @@ async function pageHome(app) {
 
   <section class="s white"><div class="wrap">
     <div class="sh rv"><div><div class="eyebrow">Каталог</div><h2>Популярные категории запчастей</h2></div><a class="more" href="/catalog" data-link>Весь каталог →</a></div>
-    <div class="cats">${groups().map((g, i) => { const ss = subs(g.id); return `<div class="cat rv ${i === 0 ? "dark" : ""}"><span class="ic">${icon(g.icon)}</span><h3><a href="/catalog?cat=${g.slug}" data-link>${esc(g.name)}</a></h3><ul>${ss.slice(0, 5).map(s => `<li><a href="/catalog?cat=${s.slug}" data-link>${esc(s.name)}</a></li>`).join("")}</ul><a class="all" href="/catalog?cat=${g.slug}" data-link>Все ${ss.length} подкатегорий →</a></div>`; }).join("")}
+    <div class="cats">${groups().map((g, i) => { const ss = subs(g.id); return `<div class="cat rv"><span class="ic">${icon(g.icon)}</span><h3><a href="/catalog?cat=${g.slug}" data-link>${esc(g.name)}</a></h3><ul>${ss.slice(0, 5).map(s => `<li><a href="/catalog?cat=${s.slug}" data-link>${esc(s.name)}</a></li>`).join("")}</ul><a class="all" href="/catalog?cat=${g.slug}" data-link>Все ${ss.length} подкатегорий →</a></div>`; }).join("")}
       <a class="cat rv" href="/vin?tab=oem" data-link style="justify-content:center"><span class="ic">${icon("other")}</span><h3>Нужна редкая деталь?</h3><ul><li>Отправьте один или несколько OEM-артикулов — проверим наличие у нас и у поставщиков в Корее.</li></ul><span class="all">Запрос по артикулам →</span></a>
     </div>
   </div></section>
 
   <section class="s graph"><div class="wrap explore">
     <div class="rv"><div class="eyebrow">Интерактивный подбор</div><h2 style="font-size:clamp(28px,3.4vw,44px);letter-spacing:-.03em;line-height:1.05;margin:12px 0 14px">Нажмите на нужную часть автомобиля</h2><p style="color:var(--muted-d)">Покажем подходящие оригинальные детали в каталоге.</p>
-      <div class="zone-list">${[["kapoty", "Капоты"], ["bampery", "Бамперы"], ["fary", "Фары"], ["dveri", "Двери"], ["krylya", "Крылья"], ["fonari", "Фонари"], ["dvigateli", "Двигатели"], ["kpp", "КПП"]].map(([s, t]) => `<a href="/catalog?cat=${s}" data-link>${t}</a>`).join("")}</div></div>
+      <div class="zone-list">${[["kapoty", "Капоты"], ["bampery", "Бамперы"], ["fary", "Фары"], ["fonari", "Фонари"], ["dveri", "Двери"], ["krylya", "Крылья"], ["zerkala", "Зеркала"], ["stekla", "Стёкла"], ["shassi", "Шасси"], ["dvigateli", "Двигатели"], ["kpp", "КПП"]].map(([s, t]) => `<a href="/catalog?cat=${s}" data-link>${t}</a>`).join("")}</div></div>
     <div class="rv">${carSvg()}</div>
   </div></section>
 
@@ -290,6 +285,15 @@ async function pageHome(app) {
     <div class="panel rv"><h3>Обратный звонок</h3><p class="hint">Оставьте номер — перезвоним и поможем с подбором.</p>
       <form id="cb-inline">${hp()}<div class="row2"><div class="fld"><label>Имя</label><input name="name"></div><div class="fld"><label>Телефон *</label><input name="phone" type="tel" placeholder="+7" required></div></div>
       <div class="fld"><label>Комментарий</label><input name="text" placeholder="Модель, год, какая деталь нужна"></div><button class="btn light block">Перезвоните мне</button></form></div>
+  </div></section>
+
+  <section class="s dark"><div class="wrap">
+    <div class="principle">
+      <div class="big rv"><div class="eyebrow">Наш принцип</div><h3 style="margin-top:16px">Только оригинал.<br>Никаких аналогов.</h3><p>Мы продаём исключительно оригинальные запчасти Hyundai и Kia. В каждой карточке сразу видно, какую деталь вы покупаете.</p></div>
+      <div class="qcard rv"><span class="n">01</span>${qBadge("new")}<h4>Новый оригинал</h4><p>${COND.new.text}</p></div>
+      <div class="qcard rv"><span class="n">02</span>${qBadge("used")}<h4>Оригинал с автомобиля</h4><p>${COND.used.text}</p></div>
+    </div>
+    <div class="no-analogs rv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>Аналоги, копии, неоригинальные заменители и сторонние бренды мы не продаём и не показываем в каталоге.</div>
   </div></section>`;
   bindFinder(app); bindCar(app);
   $$("[data-msearch]", app).forEach(inp => inp.oninput = () => { const card = inp.closest(".bcard"), q = inp.value.trim().toLowerCase(), res = $(".mres", card);

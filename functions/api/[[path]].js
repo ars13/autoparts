@@ -22,7 +22,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hits (ip TEXT, ts INTEGER)`,
 ];
 let ready = false;
-const SCHEMA_V = "12";
+const SCHEMA_V = "13";
 async function init(db) {
   if (ready) return;
   // Быстрый путь: схема актуальна — один запрос (лимит запросов к D1 на бесплатном тарифе)
@@ -34,6 +34,7 @@ async function init(db) {
   await addColumns(db);
   await addConsumables(db);
   await regroupCats(db);
+  await dataFixes(db);
   await syncCatalog(db);
   await linkByCode(db);
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_v', ?)").bind(SCHEMA_V).run();
@@ -59,6 +60,16 @@ async function regroupCats(db) {
   await db.prepare(`UPDATE parts SET category_id=(SELECT id FROM categories WHERE ${top} AND slug='otdelka') WHERE category_id IN (SELECT id FROM categories WHERE ${top} AND slug IN ('melkie','to'))`).run();
   await db.prepare(`UPDATE categories SET active=0, sort=90 WHERE ${top} AND slug IN ('melkie','to')`).run();
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('mig_cat_groups','1')").run();
+}
+// Мелкие правки данных: иконки групп, адрес склада в Шымкенте (один раз)
+async function dataFixes(db) {
+  if ((await db.prepare("SELECT value FROM settings WHERE key='mig_fix1'").first())) return;
+  await db.batch([
+    db.prepare("UPDATE categories SET icon='door' WHERE parent_id IS NULL AND slug='otdelka'"),
+    db.prepare("UPDATE categories SET icon='bolt' WHERE parent_id IS NULL AND slug='elektrika'"),
+    db.prepare("UPDATE locations SET address='Баканас, 26' WHERE kind='warehouse' AND city='Шымкент' AND (address IS NULL OR address='')"),
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('mig_fix1','1')"),
+  ]);
 }
 // Группа «ТО и расходники» — для реальных остатков (фильтры, колодки, щётки и т.д.)
 async function addConsumables(db) {
@@ -260,7 +271,7 @@ async function listParts(db, q, admin) {
     w.push("(p.generation_id IN (SELECT x.id FROM generations x, generations s WHERE s.id=? AND x.model_id=s.model_id AND replace(x.name,' рестайлинг','')=replace(s.name,' рестайлинг','')) OR (p.generation_id IS NULL AND (p.year_from IS NULL OR p.year_from<=(SELECT COALESCE(year_to,2100) FROM generations WHERE id=?)) AND (p.year_to IS NULL OR p.year_to>=(SELECT year_from FROM generations WHERE id=?))))");
     a.push(g, g, g);
   }
-  if (num("year")) { const y = num("year"); w.push("(p.year_from IS NULL OR p.year_from<=?) AND (p.year_to IS NULL OR p.year_to>=?) AND (p.generation_id IS NULL OR p.generation_id IN (SELECT id FROM generations WHERE year_from<=? AND COALESCE(year_to,2100)>=?))"); a.push(y, y, y, y); }
+  if (num("year")) { const y = num("year"); w.push("(p.year_from IS NULL OR p.year_from<=?) AND (p.year_to IS NULL OR p.year_to>=?) AND (p.generation_id IS NULL OR p.generation_id IN (SELECT x.id FROM generations x JOIN generations s ON x.model_id=s.model_id AND replace(x.name,' рестайлинг','')=replace(s.name,' рестайлинг','') WHERE s.year_from<=? AND COALESCE(s.year_to,2100)>=?))"); a.push(y, y, y, y); }
   if (q.get("cat")) { w.push("p.category_id IN (SELECT id FROM categories WHERE slug=? OR parent_id=(SELECT id FROM categories WHERE slug=?))"); a.push(q.get("cat"), q.get("cat")); }
   if (COND.includes(q.get("cond"))) { w.push("p.condition=?"); a.push(q.get("cond")); }
   const wNoAvail = w.length, aNoAvail = a.length; // для счётчиков фильтра «Наличие»
