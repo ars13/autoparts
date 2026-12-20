@@ -17,7 +17,8 @@ async function api(path, opts = {}) {
   return d;
 }
 const refs = async (force) => (R && !force) ? R : (R = await api("/refs"));
-const own = () => R.locations.filter(l => l.kind !== "partner");
+const own = () => R.locations.filter(l => l.kind === "store" || l.kind === "warehouse");
+const targets = () => R.locations.filter(l => l.kind !== "partner"); // куда можно загружать остатки (свои + склад поставщика)
 const B = id => R.brands.find(x => x.id == id), Mo = id => R.models.find(x => x.id == id), G = id => R.generations.find(x => x.id == id), C = id => R.categories.find(x => x.id == id);
 const groups = () => R.categories.filter(c => !c.parent_id), subs = g => R.categories.filter(c => c.parent_id == g);
 const catOptions = (sel) => groups().map(g => `<optgroup label="${esc(g.name)}">${subs(g.id).map(s => `<option value="${s.id}" ${s.id == sel ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</optgroup>`).join("");
@@ -192,6 +193,7 @@ async function editPart(id, after) {
     <div class="fld"><label>Номера замен (другие оригинальные OEM этой же детали, через запятую)</label><input name="cross_oem" class="mono" value="${esc(p.cross_oem || "")}"></div>
     <div class="fld" style="display:flex;gap:18px;flex-wrap:wrap;flex-direction:row"><label class="ck"><input type="checkbox" name="export_avito" ${p.export_avito === 0 ? "" : "checked"}>Выгружать на Авито</label><label class="ck"><input type="checkbox" name="export_drom" ${p.export_drom === 0 ? "" : "checked"}>Выгружать на Дром</label></div>
     <div class="g2"><div class="fld"><label>Цена, ₸ (0 — «цена по запросу»)</label><input name="price" type="number" min="0" value="${p.price || ""}"></div><div class="fld"><label>Статус</label><select name="status" ${ro ? "disabled" : ""}><option value="active">На сайте</option><option value="hidden" ${p.status === "hidden" ? "selected" : ""}>Скрыт</option></select></div></div>
+    ${p.sup_qty || p.cost ? `<div class="fld" style="background:#f6f1e6;padding:12px 14px;border-radius:12px"><label>Склад поставщика (из прайса)</label><span>${R.locations.filter(l => l.kind === "supplier" && p.stock?.[l.id]).map(l => `${esc(l.name || l.city)}: ${p.stock[l.id]} шт., под заказ ${l.lead_days || "?"} дн.`).join("; ") || "нет в наличии у поставщика"}${p.cost ? ` · закупка ${money(p.cost)}` : ""}${p.price_src === "sup" ? " · цена считается по наценке" : p.price_src === "manual" ? " · цена задана вручную" : ""}</span></div>` : ""}
     <div class="fld"><label>Наличие по собственным точкам, шт. (пусто — «под заказ»)</label><div class="g4">${own().map(l => `<div><small style="color:var(--muted);font-weight:600">${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</small><input type="number" min="0" data-stock="${l.id}" value="${p.stock?.[l.id] || ""}" style="border:1px solid var(--line);border-radius:10px;padding:10px;width:100%"></div>`).join("")}</div></div>
     <div class="${ro ? "ro" : ""}">
     <div class="fld"><label>Фотографии (первое — главное; перетаскивайте для порядка)</label><div class="imgs" id="imgs"></div><span class="help" id="up-st"></span></div>
@@ -290,9 +292,13 @@ async function cats(m) {
 async function locs(m) {
   await refs(true);
   m.innerHTML = `<h1>Магазины, склады и партнёры</h1><p class="note" style="margin-top:-10px;margin-bottom:16px">На сайте собственные точки и партнёры показываются раздельно. Наличие товаров ведётся только по собственным магазинам и складам. Не заполняйте адрес, пока он не подтверждён.</p>
-  <div class="pnl tw"><table class="t"><thead><tr><th>Город</th><th>Тип</th><th>Название</th><th>Адрес</th><th>Телефон</th><th>Часы работы</th><th>Порядок</th><th></th><th></th></tr></thead><tbody id="lb"></tbody></table></div>`;
+  <div class="pnl"><h3>Наценка на цены поставщика</h3><p class="note">Цены из прайса поставщика — закупочные и на сайте не показываются. Цена на сайте = закупка + наценка, округлённая до 100 ₸. Пусто — «цена по запросу». Товары, у которых цена задана вручную или из ваших остатков, не меняются.</p>
+    <div class="bar"><input id="mk" type="number" step="0.1" style="width:120px" placeholder="%"><button class="btn sm" id="mk-go">Сохранить и пересчитать цены</button><span class="note" id="mk-msg"></span></div></div>
+  <div class="pnl tw"><table class="t"><thead><tr><th>Город</th><th>Тип</th><th>Название</th><th>Адрес</th><th>Телефон</th><th>Часы работы</th><th>Срок под заказ, дн.</th><th>Порядок</th><th></th><th></th></tr></thead><tbody id="lb"></tbody></table></div>`;
+  api("/settings").then(st => { $("#mk", m).value = st.sup_markup ?? ""; });
+  $("#mk-go", m).onclick = async () => { const v = $("#mk", m).value.trim(); const r = await api("/sup/reprice", { method: "POST", body: { markup: v } }); $("#mk-msg", m).textContent = v === "" ? "Наценка снята — товары поставщика «по запросу»" : `Готово${r.updated != null ? ": пересчитано " + r.updated : ""}`; toast("Цены пересчитаны"); };
   const tr = (l = {}) => `<tr data-id="${l.id || ""}"><td><input data-k="city" value="${esc(l.city || "")}" placeholder="Город"></td><td><select data-k="kind">${Object.entries(LOC_KIND).map(([k, v]) => `<option value="${k}" ${k === l.kind ? "selected" : ""}>${v}</option>`).join("")}</select></td>
-    <td><input data-k="name" value="${esc(l.name || "")}"></td><td><input data-k="address" value="${esc(l.address || "")}"></td><td><input data-k="phone" value="${esc(l.phone || "")}"></td><td><input data-k="hours" value="${esc(l.hours || "")}"></td><td><input data-k="sort" type="number" value="${l.sort ?? ""}" style="width:64px"></td>
+    <td><input data-k="name" value="${esc(l.name || "")}"></td><td><input data-k="address" value="${esc(l.address || "")}"></td><td><input data-k="phone" value="${esc(l.phone || "")}"></td><td><input data-k="hours" value="${esc(l.hours || "")}"></td><td><input data-k="lead_days" type="number" value="${l.lead_days || ""}" style="width:70px" placeholder="—"></td><td><input data-k="sort" type="number" value="${l.sort ?? ""}" style="width:64px"></td>
     <td>${l.id ? activeCk(l.active) : ""}<input type="hidden" data-k="note" value="${esc(l.note || "")}"></td><td style="white-space:nowrap"><button class="btn sm ${l.id ? "line-d" : ""}" data-save>${l.id ? "✓" : "Добавить"}</button>${l.id ? ' <button class="btn sm line-d" data-del>×</button>' : ""}</td></tr>`;
   const draw = () => {
     $("#lb", m).innerHTML = R.locations.map(tr).join("") + tr({ kind: "partner" });
@@ -542,7 +548,8 @@ function guess(name, oem) {
 function parse1c(rows) {
   const hi = rows.findIndex(r => r.some(c => /^артикул$/i.test(String(c).trim())) && r.some(c => /номенклатура/i.test(String(c))));
   if (hi < 0) return null;
-  const h = rows[hi], cA = h.findIndex(c => /^артикул$/i.test(String(c).trim())), cN = h.findIndex(c => /номенклатура/i.test(String(c))), cU = h.findIndex(c => /ед\.? ?изм/i.test(String(c)));
+  const h = rows[hi], cA = h.findIndex(c => /^артикул$/i.test(String(c).trim())), cN = h.findIndex(c => /номенклатура/i.test(String(c))), cU = h.findIndex(c => /ед\.? ?изм/i.test(String(c))), cW = h.findIndex(c => /^склад$/i.test(String(c).trim()));
+  const isPrice = rows.slice(0, hi).some(r => r.some(c => /прайс|дилерск/i.test(String(c))));
   const top = rows.slice(Math.max(0, hi - 3), hi + 1);
   let cQ = -1; for (const r of top) { const i = r.findIndex(c => /остаток|количество|кол-во/i.test(String(c))); if (i >= 0) { cQ = i; break; } }
   const items = [], whs = []; let wh = "";
@@ -550,12 +557,15 @@ function parse1c(rows) {
     const a = String(r[cA] ?? "").trim(), nm = String(r[cN] ?? "").trim(), unit = cU >= 0 ? String(r[cU] ?? "").trim() : "";
     if (!a && !nm) continue;
     if (a && !nm && !unit) { wh = a; if (!whs.includes(a)) whs.push(a); continue; } // строка-заголовок склада
+    if (!a && nm && !unit) continue; // строка-группа номенклатуры (напр. «AIR BAG»)
     if (!nm || /^итого/i.test(a)) continue;
     // Остаток и цена берутся строго по колонкам: пустой остаток = 0 (цена не должна «съезжать» в остаток)
     const qc = cQ >= 0 ? cQ : (cU >= 0 ? cU + 1 : cN + 1), num = v => typeof v === "number" ? v : +String(v ?? "").replace(/\s/g, "").replace(",", ".") || 0;
-    items.push({ oem: a, raw: nm, title: nice(nm), qty: Math.max(0, Math.floor(num(r[qc]))), price: Math.round(num(r[qc + 1])), wh, orig: OEM_RE.test(a.replace(/[\s-]/g, "").toUpperCase()) });
+    const pr = r.slice(qc + 1).find(v => typeof v === "number" || /^\s*\d[\d\s]*([.,]\d+)?\s*$/.test(String(v ?? ""))); // цена — первое число после остатка
+    const w2 = cW >= 0 && r[cW] ? String(r[cW]).trim() : wh; if (w2 && !whs.includes(w2)) whs.push(w2);
+    items.push({ oem: a, raw: nm, title: nice(nm), qty: Math.max(0, Math.floor(num(r[qc]))), price: Math.round(num(pr)), wh: w2, orig: OEM_RE.test(a.replace(/[\s-]/g, "").toUpperCase()) });
   }
-  return { items, whs: whs.length ? whs : [""] };
+  return { items, whs: whs.length ? whs : [""], isPrice };
 }
 function sync1cPanel() {
   return `<div class="pnl" id="s1c"><h3>Загрузка остатков из Excel</h3>
@@ -575,18 +585,21 @@ function bindSync1c(m) {
     const noModel = orig.filter(i => !i.model_id).length, byCode = orig.filter(i => i.by_code && i.model_id).length, cats = {};
     orig.forEach(i => { const n = C(i.category_id)?.name || "—"; cats[n] = (cats[n] || 0) + 1; });
     box.innerHTML = `<div style="margin-top:14px"><p><b>${items.length}</b> позиций в файле · оригинальных номеров Hyundai/Kia: <b>${orig.length}</b> · <span style="color:var(--err)">не похожих на оригинал: ${non.length}</span></p>
-      <div class="g2"><div>${res.whs.map((w, i) => `<div class="fld"><label>Склад из файла «${esc(w || "без названия")}» → наш склад</label><select data-wh="${i}">${own().map(l => `<option value="${l.id}" ${String(map[w] || own().find(x => x.kind === "warehouse")?.id || "") === String(l.id) ? "selected" : ""}>${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</option>`).join("")}</select></div>`).join("")}
+      <div class="g2"><div>${res.whs.map((w, i) => `<div class="fld"><label>Склад из файла «${esc(w || "без названия")}» → наш склад</label><select data-wh="${i}">${targets().map(l => `<option value="${l.id}" ${String(map[w] || targets().find(x => x.kind === (res.isPrice ? "supplier" : "warehouse"))?.id || "") === String(l.id) ? "selected" : ""}>${esc(l.city)} · ${esc(l.kind === "supplier" ? (l.name || "склад поставщика") + " — под заказ" : LOC_KIND[l.kind].toLowerCase())}</option>`).join("")}</select></div>`).join("")}
         <div class="fld"><label>Качество</label><select id="q1c"><option value="new">Новый оригинал (все позиции файла)</option></select></div>
         <div class="fld"><label>Новые товары</label><select id="st1c"><option value="active">Сразу показать на сайте</option><option value="hidden">Скрыть до проверки</option></select></div></div>
       <div><label class="ck"><input type="checkbox" id="skipnon" checked>Не загружать позиции с неоригинальными артикулами (масла, шины, аксессуары сторонних брендов)</label>
         <label class="ck" style="margin-top:8px"><input type="checkbox" id="zero" checked>Товары из прошлых загрузок Excel, которых нет в этом файле, перевести в «под заказ» на этом складе</label>
         <label class="ck" style="margin-top:8px"><input type="checkbox" id="skip0">Не добавлять новые позиции с нулевым остатком</label>
+        <p class="note" id="supnote"></p>
         <p class="note">Модель определена по названию или коду в артикуле у ${orig.length - noModel} из ${orig.length}${byCode ? ` (по коду артикула — ${byCode}, например N9 = Tucson NX4)` : ""}. Совместимость у всех будет «не подтверждена» — покупатель увидит просьбу уточнить по VIN. Модель не определилась у ${noModel}: у них в карточке будет «модель не указана», и в подборе по авто они не попадут. Это можно поправить позже.</p></div></div>
       <details style="margin:6px 0 12px"><summary class="lnk">Категории (${Object.keys(cats).length}) и неоригинальные позиции (${non.length})</summary>
         <p class="note">${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)}: ${v}`).join(" · ")}</p>
         <div class="tw" style="max-height:220px"><table class="t">${non.slice(0, 200).map(i => `<tr><td class="mono">${esc(i.oem)}</td><td>${esc(i.raw)}</td><td>${i.qty}</td></tr>`).join("")}</table></div></details>
       <div class="tw" style="max-height:320px"><table class="t"><tr><th>Артикул</th><th>Название на сайте</th><th>Модель</th><th>Категория</th><th>Остаток</th><th>Цена</th></tr>${orig.slice(0, 40).map(i => `<tr><td class="mono">${esc(i.oem)}</td><td>${esc(i.title)}</td><td>${esc([B(i.brand_id)?.name, Mo(i.model_id)?.name, G(i.generation_id)?.name].filter(Boolean).join(" ") || "—")}</td><td>${esc(C(i.category_id)?.name || "—")}</td><td>${i.qty}</td><td>${i.price ? money(i.price) : "—"}</td></tr>`).join("")}</table></div>
       <button class="btn" id="go1c" style="margin-top:14px">Загрузить</button> <span class="note" id="msg1c"></span></div>`;
+    const supNote = () => { const sel = $$("[data-wh]", m).map(x => R.locations.find(l => l.id == x.value)); const sup = sel.some(l => l?.kind === "supplier"); $("#supnote", m).innerHTML = sup ? `<b>Склад поставщика:</b> позиции будут «под заказ» (срок — в «Магазины и партнёры»). Цены из файла сохраняются как закупочные и на сайте не показываются. Цена на сайте = закупка + наценка ${S.sup_markup !== undefined && S.sup_markup !== "" ? S.sup_markup + "%" : "(не задана — пока «цена по запросу»)"}. Если деталь уже есть на вашем складе, её цена не меняется.` : ""; };
+    $$("[data-wh]", m).forEach(x => x.onchange = supNote); supNote();
     $("#go1c", m).onclick = async () => {
       const b = $("#go1c", m), msg = $("#msg1c", m); b.disabled = true;
       const whLoc = {}; $$("[data-wh]", m).forEach(s => { whLoc[res.whs[+s.dataset.wh]] = +s.value; });

@@ -22,7 +22,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hits (ip TEXT, ts INTEGER)`,
 ];
 let ready = false;
-const SCHEMA_V = "4";
+const SCHEMA_V = "5";
 async function init(db) {
   if (ready) return;
   // Быстрый путь: схема актуальна — один запрос (лимит запросов к D1 на бесплатном тарифе)
@@ -90,10 +90,20 @@ async function splitModels(db) {
 }
 
 // Новые поля товара для площадок (Авито, Дром)
-const EXTRA = { src: "TEXT DEFAULT ''", import_tag: "TEXT DEFAULT ''", export_avito: "INTEGER DEFAULT 1", export_drom: "INTEGER DEFAULT 1", cross_oem: "TEXT DEFAULT ''", lr: "TEXT DEFAULT ''", fr: "TEXT DEFAULT ''", ud: "TEXT DEFAULT ''", color: "TEXT DEFAULT ''" };
+const EXTRA = { cost: "INTEGER DEFAULT 0", sup_qty: "INTEGER DEFAULT 0", sup_tag: "TEXT DEFAULT ''", price_src: "TEXT DEFAULT ''", src: "TEXT DEFAULT ''", import_tag: "TEXT DEFAULT ''", export_avito: "INTEGER DEFAULT 1", export_drom: "INTEGER DEFAULT 1", cross_oem: "TEXT DEFAULT ''", lr: "TEXT DEFAULT ''", fr: "TEXT DEFAULT ''", ud: "TEXT DEFAULT ''", color: "TEXT DEFAULT ''" };
 async function addColumns(db) {
   const have = new Set((await db.prepare("PRAGMA table_info(parts)").all()).results.map(c => c.name));
   for (const [c, t] of Object.entries(EXTRA)) if (!have.has(c)) await db.prepare(`ALTER TABLE parts ADD COLUMN ${c} ${t}`).run();
+  const lh = new Set((await db.prepare("PRAGMA table_info(locations)").all()).results.map(c => c.name));
+  if (!lh.has("lead_days")) await db.prepare("ALTER TABLE locations ADD COLUMN lead_days INTEGER DEFAULT 0").run();
+  if (!(await db.prepare("SELECT id FROM locations WHERE kind='supplier'").first())) await db.prepare("INSERT INTO locations (city, kind, name, lead_days, sort) VALUES ('Астана','supplier','Региональный склад',3,99)").run();
+}
+
+// Наличие: свои магазины/склады — «в наличии», склады поставщика — «под заказ»
+function split(stock, locs) {
+  const sup = new Set(locs.filter(l => l.kind === "supplier").map(l => String(l.id))); let own = 0, s = 0;
+  for (const [k, v] of Object.entries(stock || {})) { if (sup.has(String(k))) s += +v || 0; else own += +v || 0; }
+  return { own, sup: s };
 }
 
 // ---------- утилиты ----------
@@ -116,9 +126,10 @@ async function refs(db, all) {
   return { brands: b.results, models: m.results, generations: g.results, categories: c.results, locations: l.results };
 }
 
-function partOut(r) {
+function partOut(r, admin) {
   if (!r) return r;
   const o = { ...r };
+  if (!admin) { delete o.cost; delete o.price_src; delete o.src; delete o.import_tag; delete o.sup_tag; }
   try { o.stock = JSON.parse(r.stock || "{}"); } catch { o.stock = {}; }
   try { o.images = JSON.parse(r.images || "[]"); } catch { o.images = []; }
   o.slug = slugify(r.title);
@@ -127,7 +138,8 @@ function partOut(r) {
 }
 async function partIn(db, b, R) {
   const stock = {}; for (const [k, v] of Object.entries(b.stock || {})) if (+v > 0) stock[+k] = Math.floor(+v);
-  const qty = Object.values(stock).reduce((a, c) => a + c, 0);
+  const locs = R ? R.locations : (await db.prepare("SELECT id, kind FROM locations").all()).results;
+  const { own: qty, sup: supQty } = split(stock, locs);
   const fromR = R && (() => { const c = R.categories.find(x => x.id == b.category_id); return [R.brands.find(x => x.id == b.brand_id), R.models.find(x => x.id == b.model_id), c && { name: c.name, pn: R.categories.find(x => x.id == c.parent_id)?.name }]; })();
   const [br, md, cat] = fromR || await Promise.all([
     b.brand_id ? db.prepare("SELECT name FROM brands WHERE id=?").bind(+b.brand_id).first() : null,
@@ -141,14 +153,14 @@ async function partIn(db, b, R) {
     brand_id: +b.brand_id || null, model_id: +b.model_id || null, generation_id: +b.generation_id || null,
     year_from: +b.year_from || null, year_to: +b.year_to || null, category_id: +b.category_id || null,
     condition: COND.includes(b.condition) ? b.condition : "new", price: Math.max(0, Math.round(+b.price || 0)),
-    availability: qty > 0 ? "in_stock" : "on_request", stock: JSON.stringify(stock), qty_total: qty,
+    availability: qty > 0 ? "in_stock" : "on_request", stock: JSON.stringify(stock), qty_total: qty, sup_qty: supQty,
     compat_verified: b.compat_verified ? 1 : 0, compat_note: clean(b.compat_note, 1000), description: clean(b.description, 5000),
     images: JSON.stringify(Array.isArray(b.images) ? b.images.slice(0, 20).map(x => clean(x, 500)) : []), status: b.status === "hidden" ? "hidden" : "active",
     export_avito: b.export_avito === false || b.export_avito === 0 || b.export_avito === "0" ? 0 : 1, export_drom: b.export_drom === false || b.export_drom === 0 || b.export_drom === "0" ? 0 : 1,
     cross_oem: clean(b.cross_oem, 500), lr: ["L", "R"].includes(b.lr) ? b.lr : "", fr: ["F", "R"].includes(b.fr) ? b.fr : "", ud: ["U", "D"].includes(b.ud) ? b.ud : "", color: clean(b.color, 60),
   };
 }
-const PCOLS = ["title", "oem", "oem_norm", "search", "brand_id", "model_id", "generation_id", "year_from", "year_to", "category_id", "condition", "price", "availability", "stock", "qty_total", "compat_verified", "compat_note", "description", "images", "status", "export_avito", "export_drom", "cross_oem", "lr", "fr", "ud", "color"];
+const PCOLS = ["title", "oem", "oem_norm", "search", "brand_id", "model_id", "generation_id", "year_from", "year_to", "category_id", "condition", "price", "availability", "stock", "qty_total", "compat_verified", "compat_note", "description", "images", "status", "sup_qty", "export_avito", "export_drom", "cross_oem", "lr", "fr", "ud", "color"];
 const insPart = (db, p) => db.prepare(`INSERT INTO parts (${PCOLS.join(",")}) VALUES (${PCOLS.map(() => "?").join(",")}) RETURNING id`).bind(...PCOLS.map(c => p[c]));
 
 // ---------- поиск ----------
@@ -174,12 +186,13 @@ async function listParts(db, q, admin) {
   if (q.get("cat")) { w.push("p.category_id IN (SELECT id FROM categories WHERE slug=? OR parent_id=(SELECT id FROM categories WHERE slug=?))"); a.push(q.get("cat"), q.get("cat")); }
   if (COND.includes(q.get("cond"))) { w.push("p.condition=?"); a.push(q.get("cond")); }
   if (q.get("avail") === "in_stock") w.push("p.qty_total>0");
+  if (q.get("avail") === "fast") w.push("(p.qty_total>0 OR p.sup_qty>0)");
   if (num("loc")) w.push(`CAST(json_extract(p.stock, '$."${num("loc")}"') AS INTEGER) > 0`);
   if (num("min")) { w.push("p.price>=?"); a.push(num("min")); }
   if (num("max")) { w.push("p.price<=? AND p.price>0"); a.push(num("max")); }
   const where = w.length ? "WHERE " + w.join(" AND ") : "";
   const per = Math.min(+q.get("per") || 24, admin ? 200 : 48), page = Math.max(+q.get("page") || 1, 1);
-  const order = { cheap: "CASE WHEN p.price=0 THEN 1 ELSE 0 END, p.price ASC", exp: "p.price DESC", stock: "p.qty_total DESC, p.id DESC" }[q.get("sort")] || "p.id DESC";
+  const order = { cheap: "CASE WHEN p.price=0 THEN 1 ELSE 0 END, p.price ASC", exp: "p.price DESC", stock: "p.qty_total DESC, p.sup_qty DESC, p.id DESC" }[q.get("sort")] || "p.id DESC";
   const [items, cnt, fc, fd] = await db.batch([
     db.prepare(`SELECT p.* FROM parts p ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...a, per, (page - 1) * per),
     db.prepare(`SELECT COUNT(*) n FROM parts p ${where}`).bind(...a),
@@ -187,7 +200,7 @@ async function listParts(db, q, admin) {
     db.prepare(`SELECT p.condition k, COUNT(*) n FROM parts p ${where} GROUP BY p.condition`).bind(...a),
   ]);
   const mp = r => Object.fromEntries(r.results.map(x => [x.k, x.n]));
-  return { items: items.results.map(partOut), total: cnt.results[0].n, page, per, facets: { cat: mp(fc), cond: mp(fd) } };
+  return { items: items.results.map(x => partOut(x, admin)), total: cnt.results[0].n, page, per, facets: { cat: mp(fc), cond: mp(fd) } };
 }
 
 // ---------- доступ ----------
@@ -326,18 +339,22 @@ async function admin(path, M, request, url, db, user, env) {
   }
   if ((m = path.match(/^\/admin\/parts\/(\d+)$/))) {
     const id = +m[1];
-    if (M === "GET") { if (!can("parts")) return deny(); return json(partOut(await db.prepare("SELECT * FROM parts WHERE id=?").bind(id).first())); }
+    if (M === "GET") { if (!can("parts")) return deny(); return json(partOut(await db.prepare("SELECT * FROM parts WHERE id=?").bind(id).first(), true)); }
     if (M === "PUT") {
       const b = await request.json();
       if (!can("parts_edit")) {
         if (!can("stock_edit")) return deny();
-        const cur = partOut(await db.prepare("SELECT * FROM parts WHERE id=?").bind(id).first()); // менеджер меняет только цену и наличие
-        const p = await partIn(db, { ...cur, price: b.price, stock: b.stock });
-        await db.prepare("UPDATE parts SET price=?, stock=?, qty_total=?, availability=?, updated_at=datetime('now') WHERE id=?").bind(p.price, p.stock, p.qty_total, p.availability, id).run();
+        const cur = partOut(await db.prepare("SELECT * FROM parts WHERE id=?").bind(id).first(), true); // менеджер меняет только цену и наличие
+        const locs = (await db.prepare("SELECT id, kind FROM locations").all()).results; const st = { ...(b.stock || {}) }; for (const l of locs) if (l.kind === "supplier" && cur.stock[l.id]) st[l.id] = cur.stock[l.id];
+        const p = await partIn(db, { ...cur, price: b.price, stock: st });
+        await db.prepare("UPDATE parts SET price=?, stock=?, qty_total=?, sup_qty=?, availability=?, price_src=CASE WHEN ?<>price THEN 'manual' ELSE price_src END, updated_at=datetime('now') WHERE id=?").bind(p.price, p.stock, p.qty_total, p.sup_qty, p.availability, p.price, id).run();
         return json({ ok: true });
       }
+      const old = await db.prepare("SELECT stock, price FROM parts WHERE id=?").bind(id).first();
+      const locs = (await db.prepare("SELECT id, kind FROM locations").all()).results, supIds = locs.filter(l => l.kind === "supplier").map(l => String(l.id));
+      const os = JSON.parse(old?.stock || "{}"); b.stock = { ...(b.stock || {}) }; for (const k of supIds) if (os[k] && b.stock[k] == null) b.stock[k] = os[k];
       const p = await partIn(db, b); if (!p.title) return err("Укажите название");
-      await db.prepare(`UPDATE parts SET ${PCOLS.map(c => c + "=?").join(",")}, updated_at=datetime('now') WHERE id=?`).bind(...PCOLS.map(c => p[c]), id).run();
+      await db.prepare(`UPDATE parts SET ${PCOLS.map(c => c + "=?").join(",")}, price_src=CASE WHEN ?<>price THEN 'manual' ELSE price_src END, updated_at=datetime('now') WHERE id=?`).bind(...PCOLS.map(c => p[c]), p.price, id).run();
       return json({ ok: true });
     }
     if (M === "DELETE") {
@@ -365,7 +382,8 @@ async function admin(path, M, request, url, db, user, env) {
     const R = await refs(db, true);
     let added = 0, updated = 0;
     if (mode === "sync") { // остатки из 1С: обновить цену и наличие на складе, новые — добавить
-      const L = +loc; if (!R.locations.find(l => l.id === L)) return err("Выберите склад для загрузки");
+      const L = +loc, LOC = R.locations.find(l => l.id === L); if (!LOC) return err("Выберите склад для загрузки");
+      if (LOC.kind === "supplier") return await supplierImport(db, R, rows, L, tag, status);
       const chunk = []; for (const r of rows) { const p = await partIn(db, { ...r, condition: "new", stock: { [L]: r.qty }, status }, R); if (p.title && p.oem_norm) chunk.push({ p, qty: Math.max(0, Math.floor(+r.qty || 0)) }); }
       const norms = [...new Set(chunk.map(x => x.p.oem_norm))];
       const ex = norms.length ? (await db.prepare(`SELECT id, oem_norm, stock FROM parts WHERE condition='new' AND oem_norm IN (${norms.map(() => "?").join(",")})`).bind(...norms).all()).results : [];
@@ -374,11 +392,11 @@ async function admin(path, M, request, url, db, user, env) {
         const hit = ex.find(e => e.oem_norm === p.oem_norm);
         if (hit) {
           const s = JSON.parse(hit.stock || "{}"); if (qty > 0) s[L] = qty; else delete s[L];
-          const tot = Object.values(s).reduce((a, c) => a + (+c || 0), 0);
-          st.push(db.prepare("UPDATE parts SET price=CASE WHEN ?>0 THEN ? ELSE price END, stock=?, qty_total=?, availability=?, src='1c', import_tag=?, updated_at=datetime('now') WHERE id=?").bind(p.price, p.price, JSON.stringify(s), tot, tot > 0 ? "in_stock" : "on_request", clean(tag, 40), hit.id));
+          const { own: tot, sup } = split(s, R.locations);
+          st.push(db.prepare("UPDATE parts SET price=CASE WHEN ?>0 AND price_src<>'manual' THEN ? ELSE price END, price_src=CASE WHEN ?>0 AND price_src<>'manual' THEN 'own' ELSE price_src END, stock=?, qty_total=?, sup_qty=?, availability=?, src=CASE WHEN src='sup' THEN '1c' ELSE '1c' END, import_tag=?, updated_at=datetime('now') WHERE id=?").bind(p.price, p.price, p.price, JSON.stringify(s), tot, sup, tot > 0 ? "in_stock" : "on_request", clean(tag, 40), hit.id));
           hit.stock = JSON.stringify(s); updated++;
         } else if (!(skip_zero_new && qty === 0)) {
-          st.push(db.prepare(`INSERT INTO parts (${PCOLS.join(",")}, src, import_tag) VALUES (${PCOLS.map(() => "?").join(",")}, '1c', ?)`).bind(...PCOLS.map(c => p[c]), clean(tag, 40)));
+          st.push(db.prepare(`INSERT INTO parts (${PCOLS.join(",")}, src, import_tag, price_src) VALUES (${PCOLS.map(() => "?").join(",")}, '1c', ?, 'own')`).bind(...PCOLS.map(c => p[c]), clean(tag, 40)));
           ex.push({ oem_norm: p.oem_norm, stock: p.stock }); added++;
         }
       }
@@ -407,10 +425,19 @@ async function admin(path, M, request, url, db, user, env) {
   if (path === "/admin/import/finish" && M === "POST") {
     if (!can("parts_edit")) return deny();
     const { tag, loc } = await request.json(); const L = +loc;
-    const rows = (await db.prepare(`SELECT id, stock FROM parts WHERE src='1c' AND import_tag<>? AND CAST(json_extract(stock, '$."${L}"') AS INTEGER) > 0 LIMIT 40`).bind(clean(tag, 40)).all()).results;
-    const st = rows.map(r => { const s = JSON.parse(r.stock || "{}"); delete s[L]; const tot = Object.values(s).reduce((a, c) => a + (+c || 0), 0); return db.prepare("UPDATE parts SET stock=?, qty_total=?, availability=?, updated_at=datetime('now') WHERE id=?").bind(JSON.stringify(s), tot, tot > 0 ? "in_stock" : "on_request", r.id); });
+    const locs = (await db.prepare("SELECT id, kind FROM locations").all()).results, isSup = locs.find(l => l.id === L)?.kind === "supplier";
+    const rows = (await db.prepare(`SELECT id, stock FROM parts WHERE ${isSup ? "sup_tag" : "import_tag"}<>? AND ${isSup ? "1=1" : "src='1c'"} AND CAST(json_extract(stock, '$."${L}"') AS INTEGER) > 0 LIMIT 40`).bind(clean(tag, 40)).all()).results;
+    const st = rows.map(r => { const s = JSON.parse(r.stock || "{}"); delete s[L]; const { own: tot, sup } = split(s, locs); return db.prepare("UPDATE parts SET stock=?, qty_total=?, sup_qty=?, availability=?, updated_at=datetime('now') WHERE id=?").bind(JSON.stringify(s), tot, sup, tot > 0 ? "in_stock" : "on_request", r.id); });
     if (st.length) await db.batch(st);
     return json({ ok: true, zeroed: st.length, more: rows.length === 40 });
+  }
+  if (path === "/admin/sup/reprice" && M === "POST") {
+    if (!can("settings")) return deny();
+    const { markup } = await request.json(); const mk = parseFloat(String(markup ?? "").replace(",", "."));
+    await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('sup_markup', ?)").bind(isNaN(mk) ? "" : String(mk)).run();
+    if (isNaN(mk)) { const r = await db.prepare("UPDATE parts SET price=0 WHERE price_src='sup'").run(); return json({ ok: true, updated: r.meta?.changes ?? null }); }
+    const r = await db.prepare("UPDATE parts SET price=CAST(ROUND(cost*(1+?/100.0)/100.0)*100 AS INTEGER) WHERE price_src='sup' AND cost>0").bind(mk).run();
+    return json({ ok: true, updated: r.meta?.changes ?? null });
   }
   if (path === "/admin/parts/photo-by-oem" && M === "POST") {
     if (!can("parts_edit")) return deny();
@@ -421,7 +448,7 @@ async function admin(path, M, request, url, db, user, env) {
     await db.batch(rows.map(r => { const im = JSON.parse(r.images || "[]"); if (!im.includes(image)) im.push(image); return db.prepare("UPDATE parts SET images=?, updated_at=datetime('now') WHERE id=?").bind(JSON.stringify(im.slice(0, 20)), r.id); }));
     return json({ ok: true, parts: rows.length });
   }
-  if (path === "/admin/export" && M === "GET") { if (!can("parts")) return deny(); return json((await db.prepare("SELECT * FROM parts ORDER BY id").all()).results.map(partOut)); }
+  if (path === "/admin/export" && M === "GET") { if (!can("parts")) return deny(); return json((await db.prepare("SELECT * FROM parts ORDER BY id").all()).results.map(x => partOut(x, true))); }
   if (path === "/admin/images" && M === "POST") {
     if (!can("parts_edit") && !can("settings")) return deny();
     // Фото приходит готовым файлом (без base64) — сервер не тратит процессорное время на перекодирование
@@ -441,7 +468,7 @@ async function admin(path, M, request, url, db, user, env) {
     models: { cols: ["brand_id", "name", "slug", "sort", "active"], perm: "refs" },
     generations: { cols: ["model_id", "name", "year_from", "year_to", "body", "sort", "active"], perm: "refs" },
     categories: { cols: ["parent_id", "name", "slug", "icon", "sort", "active"], perm: "refs" },
-    locations: { cols: ["city", "kind", "name", "address", "phone", "hours", "note", "sort", "active"], perm: "locations" },
+    locations: { cols: ["city", "kind", "name", "address", "phone", "hours", "note", "sort", "active", "lead_days"], perm: "locations" },
   };
   if ((m = path.match(/^\/admin\/ref\/(\w+)(?:\/(\d+))?$/)) && REF[m[1]]) {
     const t = m[1], R = REF[t]; if (!can(R.perm)) return deny();
@@ -457,8 +484,8 @@ async function admin(path, M, request, url, db, user, env) {
     const b = await request.json();
     if (!clean(b.name || b.city)) return err("Заполните название");
     if (["brands", "models", "categories"].includes(t)) b.slug = slugify(b.slug || b.name) || "x" + Date.now();
-    if (t === "locations" && !["store", "warehouse", "partner"].includes(b.kind)) b.kind = "partner";
-    const vals = R.cols.map(c => { const v = b[c]; if (["sort", "brand_id", "model_id", "parent_id", "year_from", "year_to"].includes(c)) return v === "" || v == null ? (c === "sort" ? 0 : null) : +v; if (c === "active") return v === false || v === 0 || v === "0" ? 0 : 1; return clean(v, 500); });
+    if (t === "locations" && !["store", "warehouse", "partner", "supplier"].includes(b.kind)) b.kind = "partner";
+    const vals = R.cols.map(c => { const v = b[c]; if (["sort", "brand_id", "model_id", "parent_id", "year_from", "year_to", "lead_days"].includes(c)) return v === "" || v == null ? (c === "sort" ? 0 : null) : +v; if (c === "active") return v === false || v === 0 || v === "0" ? 0 : 1; return clean(v, 500); });
     try {
       if (M === "POST") { const r = await db.prepare(`INSERT INTO ${t} (${R.cols.join(",")}) VALUES (${R.cols.map(() => "?").join(",")}) RETURNING id`).bind(...vals).first(); return json({ ok: true, id: r.id }); }
       if (M === "PUT") { await db.prepare(`UPDATE ${t} SET ${R.cols.map(c => c + "=?").join(",")} WHERE id=?`).bind(...vals, +m[2]).run(); return json({ ok: true }); }
@@ -688,4 +715,30 @@ async function avitoAdmin(path, M, request, url, db, env, can, deny) {
     }
     return err("Не найдено", 404);
   } catch (e) { return err(e.message, 502); }
+}
+
+// ---------- прайс поставщика: «под заказ» с его склада ----------
+async function supplierImport(db, R, rows, L, tag, status) {
+  const mkS = await db.prepare("SELECT value FROM settings WHERE key='sup_markup'").first();
+  const mk = parseFloat(mkS?.value ?? ""), salePrice = cost => !isNaN(mk) && cost > 0 ? Math.round(cost * (1 + mk / 100) / 100) * 100 : 0;
+  const chunk = []; for (const r of rows) { const p = await partIn(db, { ...r, price: 0, condition: "new", stock: { [L]: r.qty }, status }, R); if (p.title && p.oem_norm) chunk.push({ p, qty: Math.max(0, Math.floor(+r.qty || 0)), cost: Math.max(0, Math.round(+r.price || 0)) }); }
+  const norms = [...new Set(chunk.map(x => x.p.oem_norm))];
+  const ex = norms.length ? (await db.prepare(`SELECT id, oem_norm, stock, price, price_src FROM parts WHERE condition='new' AND oem_norm IN (${norms.map(() => "?").join(",")})`).bind(...norms).all()).results : [];
+  const st = []; let added = 0, updated = 0;
+  for (const { p, qty, cost } of chunk) {
+    const hit = ex.find(e => e.oem_norm === p.oem_norm);
+    if (hit) {
+      const s = JSON.parse(hit.stock || "{}"); if (qty > 0) s[L] = qty; else delete s[L];
+      const { own, sup } = split(s, R.locations), keep = hit.price_src && hit.price_src !== "sup" && hit.price > 0;
+      st.push(db.prepare("UPDATE parts SET stock=?, qty_total=?, sup_qty=?, availability=?, cost=?, price=?, price_src=?, sup_tag=?, updated_at=datetime('now') WHERE id=?")
+        .bind(JSON.stringify(s), own, sup, own > 0 ? "in_stock" : "on_request", cost, keep ? hit.price : salePrice(cost), keep ? hit.price_src : "sup", String(tag).slice(0, 40), hit.id));
+      hit.stock = JSON.stringify(s); updated++;
+    } else if (qty > 0) {
+      p.price = salePrice(cost);
+      st.push(db.prepare(`INSERT INTO parts (${PCOLS.join(",")}, src, sup_tag, price_src, cost) VALUES (${PCOLS.map(() => "?").join(",")}, 'sup', ?, 'sup', ?)`).bind(...PCOLS.map(c => p[c]), String(tag).slice(0, 40), cost));
+      ex.push({ oem_norm: p.oem_norm, stock: p.stock, price: p.price, price_src: "sup" }); added++;
+    }
+  }
+  if (st.length) await db.batch(st);
+  return json({ ok: true, added, updated });
 }

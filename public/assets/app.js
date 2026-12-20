@@ -43,6 +43,10 @@ function carLabel(p) {
   const y = p.year_from ? `${p.year_from}–${p.year_to || "н.в."}` : g ? yrs(g) : "";
   return [b?.name, m?.name, g?.name, y && `(${y})`].filter(Boolean).join(" ");
 }
+const ownLocs = () => META.locations.filter(l => l.kind === "store" || l.kind === "warehouse");
+const supLocs = () => META.locations.filter(l => l.kind === "supplier");
+const leadDays = p => { const d = supLocs().filter(l => (p.stock || {})[l.id] > 0).map(l => +l.lead_days || 0).filter(Boolean); return d.length ? Math.min(...d) : 0; };
+const dayWord = n => n % 10 === 1 && n % 100 !== 11 ? "день" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "дня" : "дней";
 const imgUrl = s => !s ? "" : /^(https?:|\/|data:)/.test(s) ? s : "/api/img/" + s;
 const waNum = () => String(S.whatsapp || "").replace(/\D/g, "");
 const wa = text => `https://wa.me/${waNum()}${text ? "?text=" + encodeURIComponent(text) : ""}`;
@@ -66,14 +70,14 @@ const cartWa = (items, extra = "") => `Здравствуйте! Хочу зак
 const qBadge = c => `<span class="q-badge ${COND[c]?.cls || "q-new"}">${COND[c]?.short || ""}</span>`;
 const catIcon = p => { const c = cat(p.category_id), g = c && (c.parent_id ? cat(c.parent_id) : c); return icon(g?.icon || "other", "ph-ic"); };
 function card(p) {
-  const img = (p.images || [])[0], own = META.locations.filter(l => (p.stock || {})[l.id] > 0).map(l => l.city);
+  const img = (p.images || [])[0], own = ownLocs().filter(l => (p.stock || {})[l.id] > 0).map(l => l.city), ld = leadDays(p);
   return `<article class="pc">
     <a href="${partUrl(p)}" data-link class="ph">${img ? `<img loading="lazy" src="${esc(imgUrl(img))}" alt="${esc(p.title)}">` : catIcon(p)}${qBadge(p.condition)}</a>
     <div class="bd">
       <div class="oem">${p.oem ? "OEM " + esc(p.oem) : "&nbsp;"}</div>
       <a href="${partUrl(p)}" data-link class="tt">${esc(p.title)}</a>
       <div class="car">${esc(carLabel(p))}</div>
-      ${p.qty_total > 0 ? `<div class="av">В наличии: ${esc(own.slice(0, 2).join(", "))}${own.length > 2 ? " +" + (own.length - 2) : ""}</div>` : `<div class="av req">Под заказ — уточняйте</div>`}
+      ${p.qty_total > 0 ? `<div class="av">В наличии: ${esc(own.slice(0, 2).join(", "))}${own.length > 2 ? " +" + (own.length - 2) : ""}</div>` : p.sup_qty > 0 ? `<div class="av sup">Под заказ · ${ld ? ld + " " + dayWord(ld) : "быстро"}</div>` : `<div class="av req">Под заказ — уточняйте</div>`}
       <div class="ft"><div class="price ${p.price ? "" : "req"}">${p.price ? money(p.price) : "Цена по запросу"}</div>
       <button class="add ${cart.has(p.id) ? "in" : ""}" data-add="${p.id}">${cart.has(p.id) ? "В корзине" : "Заказать"}</button></div>
     </div></article>`;
@@ -207,7 +211,7 @@ function compatModal(p) {
 
 // ---------- страницы ----------
 async function pageHome(app) {
-  const own = META.locations.filter(l => l.kind !== "partner"), part = META.locations.filter(l => l.kind === "partner");
+  const own = ownLocs(), part = META.locations.filter(l => l.kind === "partner");
   app.innerHTML = `
   <section class="hero">${S.hero_image ? `<div class="bgimg" style="background-image:url('${esc(imgUrl(S.hero_image))}')"></div>` : ""}<img class="wm" src="/assets/logo-mark-white.png" alt="">
     <div class="wrap">
@@ -318,8 +322,8 @@ async function pageCatalog(app, params) {
           <label><input type="radio" name="cond" value="" ${!f.cond ? "checked" : ""}>Любое</label>
           <label><input type="radio" name="cond" value="new" ${f.cond === "new" ? "checked" : ""}>${COND.new.label}<small id="cn-new"></small></label>
           <label><input type="radio" name="cond" value="used" ${f.cond === "used" ? "checked" : ""}>${COND.used.label}<small id="cn-used"></small></label></div>
-        <h4>Наличие</h4><div class="seg"><label><input type="checkbox" id="f-avail" ${f.avail ? "checked" : ""}>Только в наличии</label></div>
-        <div style="height:8px"></div><select id="f-loc"><option value="">Любой магазин / склад</option>${META.locations.filter(l => l.kind !== "partner").map(l => `<option value="${l.id}" ${f.loc == l.id ? "selected" : ""}>${esc(l.city)} — ${LOC_KIND[l.kind].toLowerCase()}</option>`).join("")}</select>
+        <h4>Наличие</h4><div class="seg"><label><input type="radio" name="avail" value="" ${!f.avail ? "checked" : ""}>Все позиции</label><label><input type="radio" name="avail" value="fast" ${f.avail === "fast" ? "checked" : ""}>В наличии и под заказ до ${Math.max(0, ...supLocs().map(l => +l.lead_days || 0)) || 3} дн.</label><label><input type="radio" name="avail" value="in_stock" ${f.avail === "in_stock" ? "checked" : ""}>Только в наличии</label></div>
+        <div style="height:8px"></div><select id="f-loc"><option value="">Любой магазин / склад</option>${ownLocs().map(l => `<option value="${l.id}" ${f.loc == l.id ? "selected" : ""}>${esc(l.city)} — ${LOC_KIND[l.kind].toLowerCase()}</option>`).join("")}</select>
         <h4>Категории</h4><div class="tree" id="tree"></div>
         <h4>Цена, ₸</h4><div class="two"><input type="number" id="f-min" placeholder="от" value="${esc(f.min || "")}"><input type="number" id="f-max" placeholder="до" value="${esc(f.max || "")}"></div>
         <button class="btn line-d block sm" style="margin-top:18px" id="f-reset">Сбросить всё</button>
@@ -332,7 +336,7 @@ async function pageCatalog(app, params) {
       </div></div></div>`;
   bindFinder(app, { ...f });
   $$("[name=cond]", app).forEach(r => r.onchange = () => set("cond", r.value));
-  $("#f-avail", app).onchange = e => set("avail", e.target.checked ? "in_stock" : "");
+  $$("[name=avail]", app).forEach(r => r.onchange = () => set("avail", r.value));
   $("#f-loc", app).onchange = e => set("loc", e.target.value);
   $("#f-sort", app).onchange = e => set("sort", e.target.value);
   const price = () => { const p = new URLSearchParams(params); ["min", "max"].forEach(k => { const v = $("#f-" + k, app).value; v ? p.set(k, v) : p.delete(k); }); p.delete("page"); go("/catalog?" + p, true); };
@@ -340,7 +344,7 @@ async function pageCatalog(app, params) {
   $("#f-reset", app).onclick = () => go("/catalog", true);
   $("#f-open", app).onclick = () => $("#filters", app).classList.add("on");
   $("#f-close", app).onclick = () => $("#filters", app).classList.remove("on");
-  const L = { brand: v => brand(v)?.name, model: v => model(v)?.name, gen: v => gen(v)?.name, year: v => v + " г.", cat: v => cat(v)?.name, cond: v => COND[v]?.short, avail: () => "В наличии", loc: v => META.locations.find(l => l.id == v)?.city, q: v => "«" + v + "»", min: v => "от " + money(v), max: v => "до " + money(v) };
+  const L = { brand: v => brand(v)?.name, model: v => model(v)?.name, gen: v => gen(v)?.name, year: v => v + " г.", cat: v => cat(v)?.name, cond: v => COND[v]?.short, avail: v => v === "fast" ? "В наличии и под заказ" : "В наличии", loc: v => META.locations.find(l => l.id == v)?.city, q: v => "«" + v + "»", min: v => "от " + money(v), max: v => "до " + money(v) };
   $("#chips", app).innerHTML = Object.entries(f).filter(([k, v]) => L[k] && v).map(([k, v]) => `<span data-k="${k}">${esc(L[k](v) || v)}</span>`).join("");
   $$("#chips span", app).forEach(s => s.onclick = () => { const p = new URLSearchParams(params); p.delete(s.dataset.k); if (s.dataset.k === "brand") ["model", "gen", "year"].forEach(k => p.delete(k)); if (s.dataset.k === "model") ["gen", "year"].forEach(k => p.delete(k)); p.delete("page"); go("/catalog?" + p, true); });
 
@@ -374,7 +378,7 @@ async function pageProduct(app, id) {
   if (!p) { app.innerHTML = `<div class="wrap" style="padding:60px 24px"><div class="empty"><h3>Товар не найден</h3><p>Возможно, деталь уже продана. Оставьте запрос — подберём аналогичную оригинальную позицию.</p><div class="ln"><a class="btn" href="/catalog" data-link>В каталог</a><a class="btn line-d" href="/vin" data-link>Подбор по VIN</a></div></div></div>`; return; }
   CACHE[p.id] = p; document.title = p.title + " — AUTO PARTS STORE";
   const imgs = p.images || [], b = brand(p.brand_id), m = model(p.model_id), c = cat(p.category_id), gr = c && c.parent_id ? cat(c.parent_id) : null;
-  const own = META.locations.filter(l => l.kind !== "partner");
+  const own = ownLocs(), sups = supLocs().filter(l => (p.stock || {})[l.id] > 0);
   app.innerHTML = `<section class="page-hd" style="padding:22px 0"><div class="wrap"><div class="crumbs"><a href="/" data-link>Главная</a> / <a href="/catalog" data-link>Каталог</a>${gr ? ` / <a href="/catalog?cat=${gr.slug}" data-link>${esc(gr.name)}</a>` : ""}${c ? ` / <a href="/catalog?cat=${c.slug}" data-link>${esc(c.name)}</a>` : ""}</div></div></section>
   <div class="wrap"><div class="prod">
     <div class="gal"><div class="main" id="gmain">${imgs[0] ? `<img src="${esc(imgUrl(imgs[0]))}" alt="${esc(p.title)}">` : catIcon(p)}</div>
@@ -386,7 +390,7 @@ async function pageProduct(app, id) {
       ${p.oem ? `<div class="oemline">OEM-артикул <b id="oem" title="Скопировать">${esc(p.oem)}</b></div>` : ""}
       <div class="buy">
         <div class="price ${p.price ? "" : "req"}">${p.price ? money(p.price) : "Цена по запросу"}</div>
-        <div class="stock">${p.qty_total > 0 ? own.filter(l => p.stock[l.id] > 0).map(l => `<div class="stock-row"><span>${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</span><b class="y">${p.stock[l.id]} шт.</b></div>`).join("") : `<div class="stock-row"><span>Наличие</span><b>Под заказ — уточнит менеджер</b></div>`}</div>
+        <div class="stock">${own.filter(l => p.stock[l.id] > 0).map(l => `<div class="stock-row"><span>${esc(l.city)} · ${LOC_KIND[l.kind].toLowerCase()}</span><b class="y">${p.stock[l.id]} шт.</b></div>`).join("")}${sups.map(l => `<div class="stock-row"><span>Региональный склад · ${esc(l.city)}</span><b>под заказ${+l.lead_days ? ", " + l.lead_days + " " + dayWord(+l.lead_days) : ""}</b></div>`).join("")}${!p.qty_total && !sups.length ? `<div class="stock-row"><span>Наличие</span><b>Под заказ — уточнит менеджер</b></div>` : ""}</div>
         <div class="acts"><button class="btn" id="order">Заказать</button><button class="btn line-d" id="compat">Уточнить совместимость</button>
           <a class="btn wa" target="_blank" rel="noopener" href="${wa(`Здравствуйте! Интересует: ${p.title}\nOEM: ${p.oem || "—"}\n${abs(partUrl(p))}`)}">Спросить в WhatsApp</a></div>
       </div>
@@ -515,7 +519,7 @@ function pageDelivery(app) {
 }
 function pageContacts(app) {
   document.title = "Контакты — AUTO PARTS STORE";
-  const own = META.locations.filter(l => l.kind !== "partner"), part = META.locations.filter(l => l.kind === "partner");
+  const own = ownLocs(), part = META.locations.filter(l => l.kind === "partner");
   app.innerHTML = `<section class="page-hd"><div class="wrap"><div class="crumbs"><a href="/" data-link>Главная</a> / Контакты</div><h1>Контакты</h1><p>Собственные магазины и склад AUTO PARTS STORE и партнёрские точки.</p></div></section>
   <section class="s tight dark"><div class="wrap">
     <div class="contact" style="margin-bottom:40px"><div><div class="eyebrow">Единый номер</div><a class="ph" href="${tel()}">${esc(S.phone)}</a>${S.hours ? `<p style="color:var(--muted-d)">${esc(S.hours)}</p>` : ""}
