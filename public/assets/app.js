@@ -324,7 +324,7 @@ async function pageCatalog(app, params) {
           <label><input type="radio" name="cond" value="" ${!f.cond ? "checked" : ""}>Любое</label>
           <label><input type="radio" name="cond" value="new" ${f.cond === "new" ? "checked" : ""}>${COND.new.label}<small id="cn-new"></small></label>
           <label><input type="radio" name="cond" value="used" ${f.cond === "used" ? "checked" : ""}>${COND.used.label}<small id="cn-used"></small></label></div>
-        <h4>Наличие</h4><div class="avf">${[["", "", "Все товары", "в том числе под заказ"], ["in_stock", "ok", "Есть сейчас", "в магазине или на складе"], ["fast", "sup", `Сейчас или за ${leadMax()} ${dayWord(leadMax())}`, "плюс доставка с регионального склада"]].map(([v, c, t, d]) => `<label class="${c}"><input type="radio" name="avail" value="${v}" ${(f.avail || "") === v ? "checked" : ""}><i></i><span><b>${t}</b><small>${d}</small></span><em id="av-${v || "all"}"></em></label>`).join("")}</div>
+        <h4>Наличие</h4><div class="avf">${[["", "", "Все товары", "в том числе под заказ"], ["in_stock", "ok", "Есть сейчас", "в магазине или на складе"], ["sup", "sup", `Со склада за ${leadMax()} ${dayWord(leadMax())}`, "привезём с регионального склада"]].map(([v, c, t, d]) => `<label class="${c}"><input type="radio" name="avail" value="${v}" ${(f.avail || "") === v ? "checked" : ""}><i></i><span><b>${t}</b><small>${d}</small></span><em id="av-${v || "all"}"></em></label>`).join("")}</div>
         <label class="avloc"><span>Где забрать</span><select id="f-loc"><option value="">Любой город</option>${ownLocs().map(l => `<option value="${l.id}" ${f.loc == l.id ? "selected" : ""}>${esc(l.city)} — ${LOC_KIND[l.kind].toLowerCase()}</option>`).join("")}</select></label>
         <h4>Категории</h4><div class="tree" id="tree"></div>
         <h4>Цена, ₸</h4><div class="two"><input type="number" id="f-min" placeholder="от" value="${esc(f.min || "")}"><input type="number" id="f-max" placeholder="до" value="${esc(f.max || "")}"></div>
@@ -346,7 +346,7 @@ async function pageCatalog(app, params) {
   $("#f-reset", app).onclick = () => go("/catalog", true);
   $("#f-open", app).onclick = () => $("#filters", app).classList.add("on");
   $("#f-close", app).onclick = () => $("#filters", app).classList.remove("on");
-  const L = { brand: v => brand(v)?.name, model: v => model(v)?.name, gen: v => gen(v)?.name, year: v => v + " г.", cat: v => cat(v)?.name, cond: v => COND[v]?.short, avail: v => v === "fast" ? `Сейчас или за ${leadMax()} ${dayWord(leadMax())}` : "Есть сейчас", loc: v => META.locations.find(l => l.id == v)?.city, q: v => "«" + v + "»", min: v => "от " + money(v), max: v => "до " + money(v) };
+  const L = { brand: v => brand(v)?.name, model: v => model(v)?.name, gen: v => gen(v)?.name, year: v => v + " г.", cat: v => cat(v)?.name, cond: v => COND[v]?.short, avail: v => v === "sup" ? `Со склада за ${leadMax()} ${dayWord(leadMax())}` : v === "fast" ? `Сейчас или за ${leadMax()} ${dayWord(leadMax())}` : "Есть сейчас", loc: v => META.locations.find(l => l.id == v)?.city, q: v => "«" + v + "»", min: v => "от " + money(v), max: v => "до " + money(v) };
   $("#chips", app).innerHTML = Object.entries(f).filter(([k, v]) => L[k] && v).map(([k, v]) => `<span data-k="${k}">${esc(L[k](v) || v)}</span>`).join("");
   $$("#chips span", app).forEach(s => s.onclick = () => { const p = new URLSearchParams(params); p.delete(s.dataset.k); if (s.dataset.k === "brand") ["model", "gen", "year"].forEach(k => p.delete(k)); if (s.dataset.k === "model") ["gen", "year"].forEach(k => p.delete(k)); p.delete("page"); go("/catalog?" + p, true); });
 
@@ -358,7 +358,7 @@ async function pageCatalog(app, params) {
   const selGroup = c && (c.parent_id ? cat(c.parent_id) : c);
   $("#tree", app).innerHTML = `<a href="#" data-cat="" class="${!f.cat ? "on" : ""}">Все категории<small>${d.total && !f.cat ? d.total : ""}</small></a>` + groups().map(gr => `<a href="#" data-cat="${gr.slug}" class="grp ${f.cat === gr.slug ? "on" : ""}">${esc(gr.name)}<small>${cnt(gr.id) || ""}</small></a>${selGroup?.id === gr.id ? `<div class="subs">${subs(gr.id).map(s => `<a href="#" data-cat="${s.slug}" class="${f.cat === s.slug ? "on" : ""}">${esc(s.name)}<small>${fc[s.id] || ""}</small></a>`).join("")}</div>` : ""}`).join("");
   $$("#tree a", app).forEach(a => a.onclick = e => { e.preventDefault(); set("cat", a.dataset.cat); });
-  const fa = d.facets.avail || {}; [["all", fa.total], ["in_stock", fa.now], ["fast", fa.fast]].forEach(([k, n]) => { const e = $("#av-" + k, app); if (e) e.textContent = n ?? ""; }); $("#cn-new", app).textContent = d.facets.cond?.new || ""; $("#cn-used", app).textContent = d.facets.cond?.used || "";
+  const fa = d.facets.avail || {}; [["all", fa.total], ["in_stock", fa.now], ["sup", fa.sup]].forEach(([k, n]) => { const e = $("#av-" + k, app); if (e) e.textContent = n ?? ""; }); $("#cn-new", app).textContent = d.facets.cond?.new || ""; $("#cn-used", app).textContent = d.facets.cond?.used || "";
   $("#cnt", app).textContent = d.total ? `Найдено: ${d.total}` : "";
   const res = $("#res", app);
   if (!d.items.length) {

@@ -244,6 +244,7 @@ async function listParts(db, q, admin) {
   const wNoAvail = w.length, aNoAvail = a.length; // для счётчиков фильтра «Наличие»
   if (q.get("avail") === "in_stock") w.push("p.qty_total>0");
   if (q.get("avail") === "fast") w.push("(p.qty_total>0 OR p.sup_qty>0)");
+  if (q.get("avail") === "sup") w.push("(p.qty_total<=0 AND p.sup_qty>0)");
   if (num("loc")) w.push(`CAST(json_extract(p.stock, '$."${num("loc")}"') AS INTEGER) > 0`);
   if (num("min")) { w.push("p.price>=?"); a.push(num("min")); }
   if (num("max")) { w.push("p.price<=? AND p.price>0"); a.push(num("max")); }
@@ -256,7 +257,7 @@ async function listParts(db, q, admin) {
     db.prepare(`SELECT COUNT(*) n FROM parts p ${where}`).bind(...a),
     db.prepare(`SELECT p.category_id k, COUNT(*) n FROM parts p ${where} GROUP BY p.category_id`).bind(...a),
     db.prepare(`SELECT p.condition k, COUNT(*) n FROM parts p ${where} GROUP BY p.condition`).bind(...a),
-    db.prepare(`SELECT COUNT(*) total, SUM(CASE WHEN p.qty_total>0 THEN 1 ELSE 0 END) now, SUM(CASE WHEN p.qty_total>0 OR p.sup_qty>0 THEN 1 ELSE 0 END) fast FROM parts p ${whereA}`).bind(...a.slice(0, aNoAvail)),
+    db.prepare(`SELECT COUNT(*) total, SUM(CASE WHEN p.qty_total>0 THEN 1 ELSE 0 END) now, SUM(CASE WHEN p.qty_total>0 OR p.sup_qty>0 THEN 1 ELSE 0 END) fast, SUM(CASE WHEN p.qty_total<=0 AND p.sup_qty>0 THEN 1 ELSE 0 END) sup FROM parts p ${whereA}`).bind(...a.slice(0, aNoAvail)),
   ]);
   const mp = r => Object.fromEntries(r.results.map(x => [x.k, x.n]));
   return { items: items.results.map(x => partOut(x, admin)), total: cnt.results[0].n, page, per, facets: { cat: mp(fc), cond: mp(fd), avail: fa.results[0] } };
